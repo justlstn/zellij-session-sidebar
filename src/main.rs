@@ -122,6 +122,8 @@ impl State {
         let collapsed = !self.shared.open;
         if self.applied_collapsed != Some(collapsed) {
             set_self_collapsed(collapsed);
+            // Open → reachable with normal pane navigation; closed → skipped.
+            set_selectable(!collapsed);
             self.applied_collapsed = Some(collapsed);
         }
     }
@@ -172,7 +174,6 @@ impl State {
                 } else {
                     self.shared.open = false;
                     self.save_shared();
-                    set_selectable(false);
                     self.apply_docked_visibility();
                 }
             }
@@ -192,10 +193,7 @@ impl State {
     /// Hand focus back to the panes (docked) or close the panel (floating).
     fn release(&mut self) {
         match self.config.mode {
-            Mode::Docked => {
-                set_selectable(false);
-                focus_last_pane();
-            }
+            Mode::Docked => focus_last_pane(),
             Mode::Floating => hide_self(),
         }
         self.own_focused = false;
@@ -372,9 +370,6 @@ impl ZellijPlugin for State {
         match event {
             Event::PermissionRequestResult(PermissionStatus::Granted) => {
                 self.permissions_granted = true;
-                if self.config.mode == Mode::Docked {
-                    set_selectable(false);
-                }
                 self.refresh_session_list();
                 self.rebuild();
                 if std::mem::take(&mut self.pending_toggle) {
