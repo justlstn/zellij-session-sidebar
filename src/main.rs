@@ -4,6 +4,7 @@ mod pipe;
 mod render;
 mod rows;
 mod shared;
+mod tab_guard;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -40,6 +41,7 @@ struct State {
     positioned: bool,
     scroll: usize,
     line_to_row: Vec<Option<usize>>,
+    last_pane: tab_guard::LastPaneWatch,
 }
 
 register_plugin!(State);
@@ -132,6 +134,20 @@ impl State {
         {
             self.in_active_tab = in_active_tab;
             self.own_focused = focused;
+        }
+        if let Some((position, _)) = own_tab {
+            let tab_panes = current
+                .panes
+                .panes
+                .get(&position)
+                .map_or(&[][..], |p| &p[..]);
+            // We keep the tab alive after its last pane closes; close it the way Zellij would.
+            let terminals = tab_panes.iter().filter(|p| !p.is_plugin).count();
+            if self.last_pane.update(terminals) {
+                if let Some(tab) = current.tabs.iter().find(|t| t.position == position) {
+                    close_tab_with_id(tab.tab_id as u64);
+                }
+            }
         }
     }
 
