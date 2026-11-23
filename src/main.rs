@@ -32,6 +32,9 @@ struct State {
     shared: SharedState,
     own_id: Option<u32>,
     own_focused: bool,
+    /// Positions of the tab holding our pane and of the active tab.
+    own_tab: Option<usize>,
+    active_tab: Option<usize>,
     viewport_columns: usize,
     /// A toggle that arrived before permissions were granted (eg. the message that launched us).
     pending_toggle: bool,
@@ -114,19 +117,20 @@ impl State {
         let Some(current) = self.current.as_ref() else {
             return;
         };
-        let own_focused = current
-            .panes
-            .panes
-            .values()
-            .flatten()
-            .find(|p| p.is_plugin && p.id == own_id)
-            .map(|p| p.is_focused);
+        let own = current.panes.panes.iter().find_map(|(tab, panes)| {
+            panes
+                .iter()
+                .find(|p| p.is_plugin && p.id == own_id)
+                .map(|p| (*tab, p.is_focused))
+        });
         let active_tab = current.tabs.iter().find(|t| t.active);
         if let Some(tab) = active_tab {
             // Floating panes live in the viewport (UI panes excluded), so position within it.
             self.viewport_columns = tab.viewport_columns;
+            self.active_tab = Some(tab.position);
+            self.own_tab = own.map(|(tab, _)| tab);
         }
-        if let Some(focused) = own_focus(own_focused, active_tab.is_some()) {
+        if let Some(focused) = own_focus(own.map(|(_, f)| f), active_tab.is_some()) {
             self.own_focused = focused;
         }
     }
@@ -167,6 +171,13 @@ impl State {
         if self.own_focused {
             hide_self();
         } else {
+            let own = PaneId::Plugin(self.own_id());
+            if let Some(tab) = move_target(self.own_tab, self.active_tab) {
+                // Bring the hidden panel over instead of switching to the tab it was left in.
+                show_pane_with_id(own, true, false);
+                break_panes_to_tab_with_index(&[own], tab, false);
+                self.own_tab = Some(tab);
+            }
             show_self(true);
             self.positioned = false; // show_self restores the default floating geometry
             self.position_floating();
@@ -447,9 +458,27 @@ fn own_focus(own_focused: Option<bool>, has_active_tab: bool) -> Option<bool> {
     has_active_tab.then_some(own_focused.unwrap_or(false))
 }
 
+/// The tab to move the panel to before showing it: the active tab, when the panel is elsewhere.
+fn move_target(own_tab: Option<usize>, active_tab: Option<usize>) -> Option<usize> {
+    match (own_tab, active_tab) {
+        (Some(own), Some(active)) if own != active => Some(active),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panel_in_another_tab_moves_to_the_active_one() {
+        // (panel's tab position, active tab position) → tab to move the panel to
+        assert_eq!(move_target(Some(0), Some(2)), Some(2));
+        assert_eq!(move_target(Some(1), Some(1)), None);
+        // Unknown either way: leave it where it is.
+        assert_eq!(move_target(None, Some(1)), None);
+        assert_eq!(move_target(Some(1), None), None);
+    }
 
     #[test]
     fn own_focus_from_pane_and_active_tab() {

@@ -77,9 +77,6 @@ keybinds {
 The panel floats over your panes at the right edge, full height. The toggle key opens and
 focuses it, or closes it when it is focused; it also closes after you jump or press `Esc`.
 
-Known limitation: the panel belongs to the tab where it was first opened, so toggling it from
-another tab may switch you back to that tab.
-
 Why no always-visible sidebar? Zellij has no pane type for one: a pane in your layout can be
 closed, split and focused like any other, and cannot be put back where the layout had it.
 
