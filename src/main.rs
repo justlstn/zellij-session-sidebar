@@ -1,5 +1,6 @@
 mod config;
 mod model;
+mod render;
 mod rows;
 #[cfg(test)]
 mod test_support;
