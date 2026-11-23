@@ -1,0 +1,9 @@
+// Dev layout: no sidebar pane; open the panel with
+// zellij -s sidebar-dev action pipe --plugin file:target/wasm32-wasip1/release/zellij-session-sidebar.wasm \
+//   --floating-plugin true --name toggle
+layout {
+    pane size=1 borderless=true {
+        plugin location="compact-bar"
+    }
+    pane
+}

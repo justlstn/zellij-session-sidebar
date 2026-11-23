@@ -4,15 +4,14 @@ mod pipe;
 mod render;
 mod rows;
 mod shared;
-mod tab_guard;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use zellij_tile::prelude::*;
 
-use config::{Config, Mode, Side};
+use config::{Config, Side};
 use model::{build_sessions, LiveSession, PaneState, SessionView};
 use rows::{build_rows, find_selection, move_selection, row_key, Row, RowKey};
 use shared::{SharedState, STATE_PATH};
@@ -33,17 +32,12 @@ struct State {
     shared: SharedState,
     own_id: Option<u32>,
     own_focused: bool,
-    in_active_tab: bool,
     viewport_columns: usize,
     /// A toggle that arrived before permissions were granted (eg. the message that launched us).
     pending_toggle: bool,
-    applied_collapsed: Option<bool>,
     positioned: bool,
     scroll: usize,
     line_to_row: Vec<Option<usize>>,
-    last_pane: tab_guard::LastPaneWatch,
-    /// Tiled terminal panes in our tab as of the last update.
-    tiled_terminals: BTreeSet<u32>,
 }
 
 register_plugin!(State);
@@ -114,66 +108,26 @@ impl State {
             .map(|row| row_key(&self.views, row));
     }
 
-    /// Track our own pane: focus, whether it is in the active tab, and the viewport width.
+    /// Track our own pane's focus and the viewport width.
     fn track_own_pane(&mut self) {
         let own_id = self.own_id();
         let Some(current) = self.current.as_ref() else {
             return;
         };
-        let own_tab = current.panes.panes.iter().find_map(|(tab, panes)| {
-            panes
-                .iter()
-                .find(|p| p.is_plugin && p.id == own_id)
-                .map(|p| (*tab, p.is_focused))
-        });
+        let own_focused = current
+            .panes
+            .panes
+            .values()
+            .flatten()
+            .find(|p| p.is_plugin && p.id == own_id)
+            .map(|p| p.is_focused);
         let active_tab = current.tabs.iter().find(|t| t.active);
         if let Some(tab) = active_tab {
             // Floating panes live in the viewport (UI panes excluded), so position within it.
             self.viewport_columns = tab.viewport_columns;
         }
-        let was_focused = self.own_focused;
-        if let Some((in_active_tab, focused)) =
-            pane_presence(own_tab, active_tab.map(|t| t.position))
-        {
-            self.in_active_tab = in_active_tab;
+        if let Some(focused) = own_focus(own_focused, active_tab.is_some()) {
             self.own_focused = focused;
-        }
-        if let Some((position, _)) = own_tab {
-            let tab_panes = current
-                .panes
-                .panes
-                .get(&position)
-                .map_or(&[][..], |p| &p[..]);
-            if self.config.mode == Mode::Docked {
-                // A pane opened while we are focused splits us; float it out of our column.
-                let tiled: Vec<u32> = tab_panes
-                    .iter()
-                    .filter(|p| !p.is_plugin && !p.is_floating && !p.is_suppressed)
-                    .map(|p| p.id)
-                    .collect();
-                for id in tab_guard::split_from_sidebar(was_focused, &self.tiled_terminals, &tiled)
-                {
-                    toggle_pane_embed_or_eject_for_pane_id_with_focus(PaneId::Terminal(id), true);
-                }
-                self.tiled_terminals = tiled.into_iter().collect();
-            }
-            // We keep the tab alive after its last pane closes; close it the way Zellij would.
-            let terminals = tab_panes.iter().filter(|p| !p.is_plugin).count();
-            if self.last_pane.update(terminals) {
-                if let Some(tab) = current.tabs.iter().find(|t| t.position == position) {
-                    close_tab_with_id(tab.tab_id as u64);
-                }
-            }
-        }
-    }
-
-    fn apply_docked_visibility(&mut self) {
-        let collapsed = !self.shared.open;
-        if self.applied_collapsed != Some(collapsed) {
-            set_self_collapsed(collapsed);
-            // Open → reachable with normal pane navigation; closed → skipped.
-            set_selectable(!collapsed);
-            self.applied_collapsed = Some(collapsed);
         }
     }
 
@@ -206,46 +160,23 @@ impl State {
     fn focus_self(&mut self) {
         set_selectable(true);
         let own = self.own_id();
-        focus_plugin_pane(own, self.config.mode == Mode::Floating, false);
+        focus_plugin_pane(own, true, false);
     }
 
     fn toggle(&mut self) {
-        match self.config.mode {
-            Mode::Docked => {
-                if !self.in_active_tab {
-                    return;
-                }
-                self.shared = shared::load(Path::new(STATE_PATH));
-                if !self.shared.open {
-                    self.shared.open = true;
-                    self.save_shared();
-                    self.apply_docked_visibility();
-                    self.focus_self();
-                } else if !self.own_focused {
-                    self.focus_self();
-                } else {
-                    self.close_docked();
-                }
-            }
-            Mode::Floating => {
-                if self.own_focused {
-                    hide_self();
-                } else {
-                    show_self(true);
-                    self.positioned = false; // show_self restores the default floating geometry
-                    self.position_floating();
-                    self.focus_self();
-                }
-            }
+        if self.own_focused {
+            hide_self();
+        } else {
+            show_self(true);
+            self.positioned = false; // show_self restores the default floating geometry
+            self.position_floating();
+            self.focus_self();
         }
     }
 
-    /// Hand focus back to the panes (docked) or close the panel (floating).
+    /// Close the panel.
     fn release(&mut self) {
-        match self.config.mode {
-            Mode::Docked => focus_last_pane(),
-            Mode::Floating => hide_self(),
-        }
+        hide_self();
         self.own_focused = false;
     }
 
@@ -253,15 +184,6 @@ impl State {
         let Some(row) = self.rows.get(index).copied() else {
             return;
         };
-        let after = after_jump(
-            self.config.mode,
-            matches!(row, Row::Entry { .. }),
-            self.config.close_on_jump,
-        );
-        if after == AfterJump::Close {
-            // Before jumping, so the session we land in already reads "closed".
-            self.close_docked();
-        }
         match row {
             Row::Session { session } => {
                 let view = &self.views[session];
@@ -275,19 +197,7 @@ impl State {
                 focus_session_pane(&view.name, pane);
             }
         }
-        match after {
-            AfterJump::Release => self.release(),
-            AfterJump::Stay | AfterJump::Close => self.own_focused = false,
-        }
-    }
-
-    /// Close the docked sidebar in every session.
-    fn close_docked(&mut self) {
-        self.shared = shared::load(Path::new(STATE_PATH));
-        self.shared.open = false;
-        self.save_shared();
-        self.apply_docked_visibility();
-        self.own_focused = false;
+        self.release();
     }
 
     fn toggle_expanded(&mut self) {
@@ -469,10 +379,7 @@ impl ZellijPlugin for State {
                 }
                 self.shared = shared::load(Path::new(STATE_PATH));
                 self.track_own_pane();
-                match self.config.mode {
-                    Mode::Docked => self.apply_docked_visibility(),
-                    Mode::Floating => self.position_floating(),
-                }
+                self.position_floating();
                 self.rebuild();
                 true
             }
@@ -533,40 +440,11 @@ impl ZellijPlugin for State {
     }
 }
 
-/// After Enter: should the sidebar hand focus back (docked) or close (floating)?
-/// Docked + agent row: no — focus was just moved to that agent's pane.
-/// Whether our pane is in the active tab and focused, from our `(tab position, focused)` and
-/// the active tab's position. `None` means "keep what you had": an update without an active
-/// tab comes from a moment with no client attached (e.g. mid session switch) and says nothing.
-fn pane_presence(
-    own_tab: Option<(usize, bool)>,
-    active_tab: Option<usize>,
-) -> Option<(bool, bool)> {
-    let active_tab = active_tab?;
-    Some(match own_tab {
-        Some((position, focused)) => (position == active_tab, focused),
-        None => (false, false),
-    })
-}
-
-/// What happens to the sidebar after `Enter` (or a click) jumped somewhere.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum AfterJump {
-    /// Floating: hide. Docked: hand focus back to the panes.
-    Release,
-    /// Docked, on an agent: leave focus on the agent pane we just focused.
-    Stay,
-    /// Docked with `close_on_jump`: close the sidebar.
-    Close,
-}
-
-fn after_jump(mode: Mode, on_entry: bool, close_on_jump: bool) -> AfterJump {
-    match mode {
-        Mode::Floating => AfterJump::Release,
-        Mode::Docked if close_on_jump => AfterJump::Close,
-        Mode::Docked if on_entry => AfterJump::Stay,
-        Mode::Docked => AfterJump::Release,
-    }
+/// Whether our pane is focused, from its focus flag (`None`: not found) and whether the update
+/// has an active tab. `None` means "keep what you had": an update without an active tab comes
+/// from a moment with no client attached (e.g. mid session switch) and says nothing.
+fn own_focus(own_focused: Option<bool>, has_active_tab: bool) -> Option<bool> {
+    has_active_tab.then_some(own_focused.unwrap_or(false))
 }
 
 #[cfg(test)]
@@ -574,36 +452,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn docked_close_on_jump_closes_for_sessions_and_agents() {
-        assert_eq!(after_jump(Mode::Docked, false, true), AfterJump::Close);
-        assert_eq!(after_jump(Mode::Docked, true, true), AfterJump::Close);
-    }
-
-    #[test]
-    fn after_jump_without_close_on_jump() {
-        assert_eq!(after_jump(Mode::Docked, true, false), AfterJump::Stay);
-        assert_eq!(after_jump(Mode::Docked, false, false), AfterJump::Release);
-        // Floating always hides after a jump, close_on_jump or not.
-        assert_eq!(after_jump(Mode::Floating, true, false), AfterJump::Release);
-        assert_eq!(after_jump(Mode::Floating, false, true), AfterJump::Release);
-    }
-
-    #[test]
-    fn pane_presence_from_own_tab_and_active_tab() {
-        // (own tab position, own pane focused), active tab position → (in active tab, focused)
-        assert_eq!(pane_presence(Some((0, true)), Some(0)), Some((true, true)));
-        assert_eq!(
-            pane_presence(Some((1, false)), Some(0)),
-            Some((false, false))
-        );
-        assert_eq!(pane_presence(None, Some(0)), Some((false, false)));
+    fn own_focus_from_pane_and_active_tab() {
+        assert_eq!(own_focus(Some(true), true), Some(true));
+        assert_eq!(own_focus(Some(false), true), Some(false));
+        assert_eq!(own_focus(None, true), Some(false));
     }
 
     #[test]
     fn update_without_active_tab_keeps_previous_state() {
         // While a client attaches, Zellij reports a moment with no client and no active tab;
         // taking that at face value made the toggle key ignored until focus moved.
-        assert_eq!(pane_presence(Some((0, false)), None), None);
-        assert_eq!(pane_presence(None, None), None);
+        assert_eq!(own_focus(Some(false), false), None);
+        assert_eq!(own_focus(None, false), None);
     }
 }

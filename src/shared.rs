@@ -8,20 +8,10 @@ use serde::{Deserialize, Serialize};
 /// Inside the plugin sandbox `/tmp` maps to Zellij's per-user temp dir, shared by all sessions.
 pub const STATE_PATH: &str = "/tmp/zellij-session-sidebar.json";
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SharedState {
-    pub open: bool,
     pub expanded: BTreeSet<String>,
-}
-
-impl Default for SharedState {
-    fn default() -> Self {
-        SharedState {
-            open: true,
-            expanded: BTreeSet::new(),
-        }
-    }
 }
 
 pub fn load(path: &Path) -> SharedState {
@@ -52,10 +42,7 @@ mod tests {
     #[test]
     fn roundtrip() {
         let path = temp_path("roundtrip");
-        let mut state = SharedState {
-            open: false,
-            ..SharedState::default()
-        };
+        let mut state = SharedState::default();
         state.expanded.insert("blog".into());
         save(&path, &state).unwrap();
         assert_eq!(load(&path), state);
@@ -66,7 +53,6 @@ mod tests {
         let path = temp_path("corrupt");
         let _ = std::fs::remove_file(&path);
         assert_eq!(load(&path), SharedState::default());
-        assert!(load(&path).open);
         std::fs::write(&path, "").unwrap();
         assert_eq!(load(&path), SharedState::default());
         std::fs::write(&path, "{not json").unwrap();
@@ -77,11 +63,9 @@ mod tests {
     }
 
     #[test]
-    fn partial_file_keeps_defaults_for_missing_fields() {
-        let path = temp_path("partial");
-        std::fs::write(&path, r#"{"expanded":["a"]}"#).unwrap();
-        let state = load(&path);
-        assert!(state.open);
-        assert!(state.expanded.contains("a"));
+    fn file_from_an_older_version_still_loads() {
+        let path = temp_path("older");
+        std::fs::write(&path, r#"{"open":false,"expanded":["a"]}"#).unwrap();
+        assert!(load(&path).expanded.contains("a"));
     }
 }

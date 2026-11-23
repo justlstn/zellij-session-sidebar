@@ -61,11 +61,7 @@ On first start the plugin asks for two permissions: reading Zellij state and cha
 
 ## Setup
 
-Pick a mode. Both use a `toggle` message, sent by a key of your choice.
-
-### Floating (default) — opens on demand
-
-Nothing to add to your layout. In `config.kdl`:
+Nothing to add to your layout. In `config.kdl`, register the plugin and bind a key to toggle it:
 
 ```kdl
 plugins {
@@ -78,50 +74,14 @@ keybinds {
 }
 ```
 
-The panel appears at the right edge, full height. It closes after you jump or press `Esc`.
+The panel floats over your panes at the right edge, full height. The toggle key opens and
+focuses it, or closes it when it is focused; it also closes after you jump or press `Esc`.
 
-Known limitation: the floating panel belongs to the tab where it was first opened, so toggling it
-from another tab may switch you back to that tab.
+Known limitation: the panel belongs to the tab where it was first opened, so toggling it from
+another tab may switch you back to that tab.
 
-### Docked — always on screen
-
-Add the plugin with `mode "docked"`, put a pane for it in your layout (in the
-`default_tab_template`, or at the top level of a layout without tabs, so every tab has it), and
-bind the toggle:
-
-```kdl
-// config.kdl
-plugins {
-    session-sidebar location="file:~/.config/zellij/plugins/zellij-session-sidebar.wasm" {
-        mode "docked"
-        // close_on_jump true   // close the sidebar after jumping to a session or agent
-    }
-}
-keybinds {
-    shared_except "locked" {
-        bind "Alt e" { MessagePlugin "session-sidebar" { name "toggle"; }; }
-    }
-}
-```
-
-```kdl
-// layout
-pane split_direction="vertical" {
-    pane
-    pane size=22 borderless=true {
-        plugin location="session-sidebar"
-    }
-}
-```
-
-The toggle key: closed → open and focus; open → focus; focused → close. `Esc` hands focus back
-to your panes and leaves the sidebar open. Open/closed is shared by all sessions, so it stays the
-same when you switch. Set `close_on_jump true` to have it close after every jump instead, like
-the floating panel.
-
-The sidebar stays out of the way of your panes: closing a tab's last pane still closes the tab
-(and the session, if it was the last tab), and a new pane opened while the sidebar is focused
-opens floating instead of splitting the narrow sidebar column.
+Why no always-visible sidebar? Zellij has no pane type for one: a pane in your layout can be
+closed, split and focused like any other, and cannot be put back where the layout had it.
 
 ## Keys (while the sidebar is focused)
 
@@ -130,7 +90,7 @@ opens floating instead of splitting the narrow sidebar column.
 | `↑` `↓` / `k` `j` | Move |
 | `Tab` | Show / hide a session's agents |
 | `Enter` | Session: switch to it. Agent: switch and focus its pane |
-| `Esc` | Docked: give focus back. Floating: close |
+| `Esc` | Close |
 | click, wheel | Same as `Enter`; move |
 
 Sessions with an agent that needs you are expanded automatically.
@@ -139,19 +99,17 @@ Sessions with an agent that needs you are expanded automatically.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `mode` | `floating` | `floating` or `docked` |
-| `width` | `22` | Panel width in columns (floating; docked width is the layout's `size`) |
-| `side` | `right` | `left` or `right` (floating) |
+| `width` | `22` | Panel width in columns |
+| `side` | `right` | `left` or `right` |
 | `show_exited` | `true` | List resurrectable sessions |
-| `close_on_jump` | `false` | Docked: close the sidebar after `Enter` jumps to a session or agent (floating always closes) |
 
 ## Development
 
 ```sh
 cargo test                                         # unit tests (host)
 cargo build --release --target wasm32-wasip1       # plugin
-# from the repo root (the dev layouts load target/wasm32-wasip1/release/zellij-session-sidebar.wasm)
-zellij attach --create-background sidebar-dev options --default-layout $PWD/dev/docked.kdl
+# from the repo root; dev/layout.kdl shows how to open a build from target/
+zellij attach --create-background sidebar-dev options --default-layout $PWD/dev/layout.kdl
 ```
 
 ## Releasing
