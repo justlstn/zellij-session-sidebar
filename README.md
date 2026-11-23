@@ -94,6 +94,7 @@ bind the toggle:
 plugins {
     session-sidebar location="file:~/.config/zellij/plugins/zellij-session-sidebar.wasm" {
         mode "docked"
+        // close_on_jump true   // close the sidebar after jumping to a session or agent
     }
 }
 keybinds {
@@ -115,7 +116,8 @@ pane split_direction="vertical" {
 
 The toggle key: closed → open and focus; open → focus; focused → close. `Esc` hands focus back
 to your panes and leaves the sidebar open. Open/closed is shared by all sessions, so it stays the
-same when you switch.
+same when you switch. Set `close_on_jump true` to have it close after every jump instead, like
+the floating panel.
 
 ## Keys (while the sidebar is focused)
 
@@ -137,6 +139,7 @@ Sessions with an agent that needs you are expanded automatically.
 | `width` | `22` | Panel width in columns (floating; docked width is the layout's `size`) |
 | `side` | `right` | `left` or `right` (floating) |
 | `show_exited` | `true` | List resurrectable sessions |
+| `close_on_jump` | `false` | Docked: close the sidebar after `Enter` jumps to a session or agent (floating always closes) |
 
 ## Development
 

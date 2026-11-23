@@ -18,6 +18,7 @@ pub struct Config {
     pub width: usize,
     pub side: Side,
     pub show_exited: bool,
+    pub close_on_jump: bool,
 }
 
 impl Default for Config {
@@ -27,6 +28,7 @@ impl Default for Config {
             width: 22,
             side: Side::Right,
             show_exited: true,
+            close_on_jump: false,
         }
     }
 }
@@ -58,7 +60,9 @@ impl Config {
             },
             ("show_exited", "true") => self.show_exited = true,
             ("show_exited", "false") => self.show_exited = false,
-            ("mode" | "side" | "show_exited", _) => return false,
+            ("close_on_jump", "true") => self.close_on_jump = true,
+            ("close_on_jump", "false") => self.close_on_jump = false,
+            ("mode" | "side" | "show_exited" | "close_on_jump", _) => return false,
             _ => {}
         }
         true
@@ -83,6 +87,7 @@ mod tests {
         assert_eq!(c.width, 22);
         assert_eq!(c.side, Side::Right);
         assert!(c.show_exited);
+        assert!(!c.close_on_jump);
     }
 
     #[test]
@@ -92,7 +97,9 @@ mod tests {
             ("width", "30"),
             ("side", "left"),
             ("show_exited", "false"),
+            ("close_on_jump", "true"),
         ]));
+        assert!(c.close_on_jump);
         assert_eq!(c.mode, Mode::Docked);
         assert_eq!(c.width, 30);
         assert_eq!(c.side, Side::Left);
@@ -107,6 +114,7 @@ mod tests {
             ("width", "abc"),
             ("side", "up"),
             ("show_exited", "maybe"),
+            ("close_on_jump", "yes"),
         ]));
         assert_eq!(c, d);
         let c = Config::from_map(&map(&[("width", "0")]));

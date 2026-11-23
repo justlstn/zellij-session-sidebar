@@ -192,9 +192,7 @@ impl State {
                 } else if !self.own_focused {
                     self.focus_self();
                 } else {
-                    self.shared.open = false;
-                    self.save_shared();
-                    self.apply_docked_visibility();
+                    self.close_docked();
                 }
             }
             Mode::Floating => {
@@ -223,6 +221,15 @@ impl State {
         let Some(row) = self.rows.get(index).copied() else {
             return;
         };
+        let after = after_jump(
+            self.config.mode,
+            matches!(row, Row::Entry { .. }),
+            self.config.close_on_jump,
+        );
+        if after == AfterJump::Close {
+            // Before jumping, so the session we land in already reads "closed".
+            self.close_docked();
+        }
         match row {
             Row::Session { session } => {
                 let view = &self.views[session];
@@ -236,11 +243,19 @@ impl State {
                 focus_session_pane(&view.name, pane);
             }
         }
-        if release_after_activate(self.config.mode, matches!(row, Row::Entry { .. })) {
-            self.release();
-        } else {
-            self.own_focused = false;
+        match after {
+            AfterJump::Release => self.release(),
+            AfterJump::Stay | AfterJump::Close => self.own_focused = false,
         }
+    }
+
+    /// Close the docked sidebar in every session.
+    fn close_docked(&mut self) {
+        self.shared = shared::load(Path::new(STATE_PATH));
+        self.shared.open = false;
+        self.save_shared();
+        self.apply_docked_visibility();
+        self.own_focused = false;
     }
 
     fn toggle_expanded(&mut self) {
@@ -502,8 +517,24 @@ fn pane_presence(
     })
 }
 
-fn release_after_activate(mode: Mode, on_entry: bool) -> bool {
-    mode == Mode::Floating || !on_entry
+/// What happens to the sidebar after `Enter` (or a click) jumped somewhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AfterJump {
+    /// Floating: hide. Docked: hand focus back to the panes.
+    Release,
+    /// Docked, on an agent: leave focus on the agent pane we just focused.
+    Stay,
+    /// Docked with `close_on_jump`: close the sidebar.
+    Close,
+}
+
+fn after_jump(mode: Mode, on_entry: bool, close_on_jump: bool) -> AfterJump {
+    match mode {
+        Mode::Floating => AfterJump::Release,
+        Mode::Docked if close_on_jump => AfterJump::Close,
+        Mode::Docked if on_entry => AfterJump::Stay,
+        Mode::Docked => AfterJump::Release,
+    }
 }
 
 #[cfg(test)]
@@ -511,11 +542,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn docked_enter_on_agent_keeps_focus_on_the_agent() {
-        assert!(!release_after_activate(Mode::Docked, true));
-        assert!(release_after_activate(Mode::Docked, false));
-        assert!(release_after_activate(Mode::Floating, true));
-        assert!(release_after_activate(Mode::Floating, false));
+    fn docked_close_on_jump_closes_for_sessions_and_agents() {
+        assert_eq!(after_jump(Mode::Docked, false, true), AfterJump::Close);
+        assert_eq!(after_jump(Mode::Docked, true, true), AfterJump::Close);
+    }
+
+    #[test]
+    fn after_jump_without_close_on_jump() {
+        assert_eq!(after_jump(Mode::Docked, true, false), AfterJump::Stay);
+        assert_eq!(after_jump(Mode::Docked, false, false), AfterJump::Release);
+        // Floating always hides after a jump, close_on_jump or not.
+        assert_eq!(after_jump(Mode::Floating, true, false), AfterJump::Release);
+        assert_eq!(after_jump(Mode::Floating, false, true), AfterJump::Release);
     }
 
     #[test]
