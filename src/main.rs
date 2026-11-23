@@ -127,15 +127,11 @@ impl State {
             // Floating panes live in the viewport (UI panes excluded), so position within it.
             self.viewport_columns = tab.viewport_columns;
         }
-        match own_tab {
-            Some((position, focused)) => {
-                self.own_focused = focused;
-                self.in_active_tab = active_tab.is_some_and(|t| t.position == position);
-            }
-            None => {
-                self.own_focused = false;
-                self.in_active_tab = false;
-            }
+        if let Some((in_active_tab, focused)) =
+            pane_presence(own_tab, active_tab.map(|t| t.position))
+        {
+            self.in_active_tab = in_active_tab;
+            self.own_focused = focused;
         }
     }
 
@@ -492,6 +488,20 @@ impl ZellijPlugin for State {
 
 /// After Enter: should the sidebar hand focus back (docked) or close (floating)?
 /// Docked + agent row: no — focus was just moved to that agent's pane.
+/// Whether our pane is in the active tab and focused, from our `(tab position, focused)` and
+/// the active tab's position. `None` means "keep what you had": an update without an active
+/// tab comes from a moment with no client attached (e.g. mid session switch) and says nothing.
+fn pane_presence(
+    own_tab: Option<(usize, bool)>,
+    active_tab: Option<usize>,
+) -> Option<(bool, bool)> {
+    let active_tab = active_tab?;
+    Some(match own_tab {
+        Some((position, focused)) => (position == active_tab, focused),
+        None => (false, false),
+    })
+}
+
 fn release_after_activate(mode: Mode, on_entry: bool) -> bool {
     mode == Mode::Floating || !on_entry
 }
@@ -506,5 +516,24 @@ mod tests {
         assert!(release_after_activate(Mode::Docked, false));
         assert!(release_after_activate(Mode::Floating, true));
         assert!(release_after_activate(Mode::Floating, false));
+    }
+
+    #[test]
+    fn pane_presence_from_own_tab_and_active_tab() {
+        // (own tab position, own pane focused), active tab position → (in active tab, focused)
+        assert_eq!(pane_presence(Some((0, true)), Some(0)), Some((true, true)));
+        assert_eq!(
+            pane_presence(Some((1, false)), Some(0)),
+            Some((false, false))
+        );
+        assert_eq!(pane_presence(None, Some(0)), Some((false, false)));
+    }
+
+    #[test]
+    fn update_without_active_tab_keeps_previous_state() {
+        // While a client attaches, Zellij reports a moment with no client and no active tab;
+        // taking that at face value made the toggle key ignored until focus moved.
+        assert_eq!(pane_presence(Some((0, false)), None), None);
+        assert_eq!(pane_presence(None, None), None);
     }
 }
