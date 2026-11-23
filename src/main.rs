@@ -2,6 +2,7 @@ mod config;
 mod model;
 mod render;
 mod rows;
+mod shared;
 #[cfg(test)]
 mod test_support;
 
