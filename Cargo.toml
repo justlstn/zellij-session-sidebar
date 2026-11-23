@@ -7,7 +7,6 @@ description = "Zellij plugin: a sidebar listing all sessions with agent attentio
 
 [dependencies]
 zellij-tile = "=0.46.0"
-zellij-utils = "=0.46.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 unicode-width = "0.2"
