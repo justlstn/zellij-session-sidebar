@@ -34,6 +34,8 @@ struct State {
     own_focused: bool,
     in_active_tab: bool,
     viewport_columns: usize,
+    /// A toggle that arrived before permissions were granted (eg. the message that launched us).
+    pending_toggle: bool,
     applied_collapsed: Option<bool>,
     positioned: bool,
     scroll: usize,
@@ -101,6 +103,7 @@ impl State {
         });
         let active_tab = current.tabs.iter().find(|t| t.active);
         if let Some(tab) = active_tab {
+            // Floating panes live in the viewport (UI panes excluded), so position within it.
             self.viewport_columns = tab.viewport_columns;
         }
         match own_tab {
@@ -178,6 +181,7 @@ impl State {
                     hide_self();
                 } else {
                     show_self(true);
+                    self.positioned = false; // show_self restores the default floating geometry
                     self.position_floating();
                     self.focus_self();
                 }
@@ -373,6 +377,9 @@ impl ZellijPlugin for State {
                 }
                 self.refresh_session_list();
                 self.rebuild();
+                if std::mem::take(&mut self.pending_toggle) {
+                    self.toggle();
+                }
                 true
             }
             Event::PermissionRequestResult(PermissionStatus::Denied) => {
@@ -415,14 +422,15 @@ impl ZellijPlugin for State {
 
     fn pipe(&mut self, message: PipeMessage) -> bool {
         let toggle = pipe::is_toggle(&message.name, &message.source, message.payload.as_deref());
-        if let PipeSource::Cli(id) = &message.source {
-            unblock_cli_pipe_input(id);
+        if !toggle {
+            return false;
         }
-        if toggle && self.permissions_granted {
+        if self.permissions_granted {
             self.toggle();
-            return true;
+        } else {
+            self.pending_toggle = true;
         }
-        false
+        true
     }
 
     fn render(&mut self, rows: usize, cols: usize) {
