@@ -1,0 +1,15 @@
+// Dev layout: docked sidebar on the right, 22 columns.
+// zellij attach --create-background sidebar-dev options --default-layout $PWD/dev/docked.kdl
+layout {
+    pane size=1 borderless=true {
+        plugin location="compact-bar"
+    }
+    pane split_direction="vertical" {
+        pane
+        pane size=22 borderless=true {
+            plugin location="file:target/wasm32-wasip1/release/zellij-session-sidebar.wasm" {
+                mode "docked"
+            }
+        }
+    }
+}

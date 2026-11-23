@@ -1,10 +1,11 @@
-//! Turn Zellij's `SessionUpdate` data into per-session view models.
+//! Turn Zellij's session list and global attention into per-session view models.
+//!
+//! Zellij 0.46: `get_session_list()` gives every live and resurrectable session, and
+//! `GlobalAttentionUpdate` gives the attention items (agents, failures, …) of every session.
 
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 use zellij_tile::prelude::*;
-use zellij_utils::attention::{ProgramState, ProgramStatusRecord};
 
 use crate::config::Config;
 
@@ -50,155 +51,86 @@ pub struct SessionView {
     pub entries: Vec<PaneEntry>,
 }
 
-pub fn done_key(session: &str, pane_id: u32) -> String {
-    format!("{session}:{pane_id}")
+/// A running session as reported by `get_session_list()`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveSession {
+    pub name: String,
+    pub is_current: bool,
 }
 
-fn program_state(record: &ProgramStatusRecord) -> PaneState {
-    match record.state {
-        Some(ProgramState::Blocked) => PaneState::NeedsYou,
-        Some(ProgramState::Error) => PaneState::Failed,
-        Some(ProgramState::Working) => PaneState::Working,
-        Some(ProgramState::Done) => PaneState::Done,
-        Some(ProgramState::Idle) | None => PaneState::Idle,
-    }
-}
-
-fn attention_state(status: AttentionStatus) -> PaneState {
+fn listed_state(status: AttentionStatus) -> Option<PaneState> {
     match status {
-        AttentionStatus::NeedsYou => PaneState::NeedsYou,
-        AttentionStatus::Failed => PaneState::Failed,
-        AttentionStatus::Working => PaneState::Working,
-        AttentionStatus::Done => PaneState::Done,
-        _ => PaneState::Idle,
+        AttentionStatus::NeedsYou => Some(PaneState::NeedsYou),
+        AttentionStatus::Failed => Some(PaneState::Failed),
+        AttentionStatus::Working => Some(PaneState::Working),
+        AttentionStatus::Done => Some(PaneState::Done),
+        // Zellij lists idle panes only when they report a program status (agents).
+        AttentionStatus::Idle => Some(PaneState::Idle),
+        _ => None,
     }
 }
 
-/// The most urgent program-status record that names an app, if any.
-fn agent_record(pane: &PaneInfo) -> Option<&ProgramStatusRecord> {
-    pane.program_status
-        .iter()
-        .filter(|r| r.app.is_some())
-        .max_by_key(|r| program_state(r).urgency())
+fn non_blank(s: &str) -> Option<&str> {
+    let trimmed = s.trim();
+    (!trimmed.is_empty()).then_some(trimmed)
 }
 
-fn running_command(pane: &PaneInfo) -> Option<&str> {
-    pane.command_state
-        .running
-        .as_ref()
-        .and_then(|r| r.command.as_ref())
-        .map(|c| c.text.as_str())
-}
-
-fn is_agent_command(command: &str, agents: &[String]) -> bool {
-    let first = command.split_whitespace().next().unwrap_or("");
-    let name = first.rsplit('/').next().unwrap_or(first);
-    agents.iter().any(|a| a == name)
-}
-
-fn is_default_title(title: &str) -> bool {
-    title.is_empty()
-        || title
-            .strip_prefix("Pane #")
-            .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
-}
-
-fn label(pane: &PaneInfo, app: Option<&str>) -> String {
-    if !is_default_title(&pane.title) {
-        return pane.title.clone();
-    }
-    app.or_else(|| running_command(pane))
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("pane {}", pane.id))
-}
-
-fn pane_entry(
-    session: &str,
-    pane: &PaneInfo,
-    config: &Config,
-    seen_done: &BTreeMap<String, u64>,
-) -> Option<PaneEntry> {
-    if pane.is_plugin {
+/// One attention item → a sidebar entry, or `None` when it shouldn't be listed.
+pub fn entry_from_item(item: &AttentionItem) -> Option<PaneEntry> {
+    let PaneId::Terminal(pane_id) = item.pane_id else { return None };
+    let attention = &item.attention;
+    if attention.is_muted() {
         return None;
     }
-    let mut entry = if let Some(record) = agent_record(pane) {
-        PaneEntry {
-            pane_id: pane.id,
-            label: label(pane, record.app.as_deref()),
-            state: program_state(record),
-            is_agent: true,
-            since_ms: record.updated_ms,
-            blocked_kind: record.kind.map(|k| format!("{k:?}").to_lowercase()),
-            message: record.msg.clone(),
-        }
-    } else {
-        let is_agent = running_command(pane).is_some_and(|c| is_agent_command(c, &config.agents));
-        let state = attention_state(pane.attention.status);
-        if !is_agent && !matches!(state, PaneState::NeedsYou | PaneState::Failed) {
-            return None;
-        }
-        let attention = &pane.attention;
-        PaneEntry {
-            pane_id: pane.id,
-            label: label(pane, None),
-            state,
-            is_agent,
-            since_ms: if attention.since_ms != 0 { attention.since_ms } else { attention.changed_ms },
-            blocked_kind: attention.detail.kind.map(|k| format!("{k:?}").to_lowercase()),
-            message: None,
-        }
-    };
-    if entry.state == PaneState::Done
-        && seen_done.get(&done_key(session, pane.id)).is_some_and(|&seen| seen >= entry.since_ms)
-    {
-        entry.state = PaneState::Idle;
-    }
-    Some(entry)
+    let state = listed_state(attention.status)?;
+    let detail = &attention.detail;
+    let label = non_blank(&item.pane_title)
+        .or(detail.app.as_deref())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("pane {pane_id}"));
+    Some(PaneEntry {
+        pane_id,
+        label,
+        state,
+        is_agent: state == PaneState::Idle
+            || attention.source == Some(AttentionSource::ProgramStatus)
+            || detail.app.is_some(),
+        since_ms: if attention.since_ms != 0 { attention.since_ms } else { attention.changed_ms },
+        blocked_kind: detail.kind.map(|k| format!("{k:?}").to_lowercase()),
+        message: detail.body.clone().or_else(|| non_blank(&attention.text).map(str::to_string)),
+    })
 }
 
-fn all_panes(session: &SessionInfo) -> Vec<&PaneInfo> {
-    let mut tabs: Vec<_> = session.panes.panes.iter().collect();
-    tabs.sort_by_key(|(position, _)| **position);
-    tabs.into_iter().flat_map(|(_, panes)| panes.iter()).collect()
+fn session_view(name: &str, is_current: bool, attention: &[GlobalSessionAttention]) -> SessionView {
+    let entries: Vec<PaneEntry> = attention
+        .iter()
+        .filter(|s| s.name == name)
+        .flat_map(|s| s.attention.items.iter())
+        .filter_map(entry_from_item)
+        .collect();
+    let badge = entries
+        .iter()
+        .map(|e| e.state)
+        .max_by_key(|s| s.urgency())
+        .unwrap_or(PaneState::Idle);
+    let working_agents = entries.iter().filter(|e| e.is_agent && e.state == PaneState::Working).count();
+    SessionView { name: name.to_string(), is_current, exited: false, badge, working_agents, entries }
 }
 
 pub fn build_sessions(
-    sessions: &[SessionInfo],
+    live: &[LiveSession],
     resurrectable: &[(String, Duration)],
+    attention: &[GlobalSessionAttention],
     config: &Config,
-    seen_done: &BTreeMap<String, u64>,
 ) -> Vec<SessionView> {
-    let mut running: Vec<SessionView> = sessions
-        .iter()
-        .map(|session| {
-            let entries: Vec<PaneEntry> = all_panes(session)
-                .into_iter()
-                .filter_map(|pane| pane_entry(&session.name, pane, config, seen_done))
-                .collect();
-            let badge = entries
-                .iter()
-                .map(|e| e.state)
-                .max_by_key(|s| s.urgency())
-                .unwrap_or(PaneState::Idle);
-            let working_agents = entries
-                .iter()
-                .filter(|e| e.is_agent && e.state == PaneState::Working)
-                .count();
-            SessionView {
-                name: session.name.clone(),
-                is_current: session.is_current_session,
-                exited: false,
-                badge,
-                working_agents,
-                entries,
-            }
-        })
-        .collect();
-    running.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut views: Vec<SessionView> =
+        live.iter().map(|s| session_view(&s.name, s.is_current, attention)).collect();
+    views.sort_by(|a, b| a.name.cmp(&b.name));
 
     if config.show_exited {
         let mut exited: Vec<SessionView> = resurrectable
             .iter()
+            .filter(|(name, _)| !live.iter().any(|s| &s.name == name))
             .map(|(name, _)| SessionView {
                 name: name.clone(),
                 is_current: false,
@@ -209,156 +141,170 @@ pub fn build_sessions(
             })
             .collect();
         exited.sort_by(|a, b| a.name.cmp(&b.name));
-        running.extend(exited);
+        views.extend(exited);
     }
-    running
-}
-
-pub fn current_done_acks(sessions: &[SessionInfo]) -> BTreeMap<String, u64> {
-    sessions
-        .iter()
-        .filter(|s| s.is_current_session)
-        .flat_map(|session| {
-            all_panes(session).into_iter().filter_map(move |pane| {
-                let record = agent_record(pane).filter(|r| program_state(r) == PaneState::Done)?;
-                Some((done_key(&session.name, pane.id), record.updated_ms))
-            })
-        })
-        .collect()
+    views
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::*;
-    use zellij_utils::attention::{BlockedKind, ProgramState};
 
-    fn build(sessions: &[SessionInfo]) -> Vec<SessionView> {
-        build_sessions(sessions, &[], &Config::default(), &BTreeMap::new())
+    fn item(pane: PaneId, title: &str, status: AttentionStatus, source: Option<AttentionSource>) -> AttentionItem {
+        AttentionItem {
+            pane_id: pane,
+            tab_id: 0,
+            tab_name: "Tab #1".to_string(),
+            pane_title: title.to_string(),
+            attention: PaneAttention { status, source, since_ms: 100, ..Default::default() },
+        }
+    }
+
+    fn agent(id: u32, title: &str, status: AttentionStatus, app: &str) -> AttentionItem {
+        let mut i = item(PaneId::Terminal(id), title, status, Some(AttentionSource::ProgramStatus));
+        i.attention.detail.app = Some(app.to_string());
+        i
+    }
+
+    fn session_attention(name: &str, items: Vec<AttentionItem>) -> GlobalSessionAttention {
+        GlobalSessionAttention {
+            name: name.to_string(),
+            is_current: false,
+            attention: SessionAttention { items, ..Default::default() },
+        }
+    }
+
+    fn live(name: &str, is_current: bool) -> LiveSession {
+        LiveSession { name: name.to_string(), is_current }
     }
 
     #[test]
-    fn claude_fixture_is_one_done_agent() {
-        let v = build(&[fixture_session("s", false)]);
-        let e = &v[0].entries;
-        assert_eq!(e.len(), 1);
-        assert!(e[0].is_agent);
-        assert_eq!(e[0].pane_id, 0);
-        assert_eq!(e[0].label, "Sidebar test file");
-        assert_eq!(e[0].state, PaneState::Done);
-        assert_eq!(v[0].badge, PaneState::Done);
+    fn working_program_status_item_is_agent() {
+        let e = entry_from_item(&agent(12, "Fix the flaky CI jobs", AttentionStatus::Working, "codex")).unwrap();
+        assert_eq!(e.pane_id, 12);
+        assert!(e.is_agent);
+        assert_eq!(e.state, PaneState::Working);
+        assert_eq!(e.label, "Fix the flaky CI jobs");
+        assert_eq!(e.since_ms, 100);
     }
 
     #[test]
-    fn done_is_idle_once_seen() {
-        let mut seen = BTreeMap::new();
-        seen.insert(done_key("s", 0), u64::MAX);
-        let v = build_sessions(&[fixture_session("s", false)], &[], &Config::default(), &seen);
-        assert_eq!(v[0].entries[0].state, PaneState::Idle);
-        assert_eq!(v[0].badge, PaneState::Idle);
-    }
-
-    #[test]
-    fn blocked_maps_to_needs_you_with_kind_and_message() {
-        let mut p = pane(4);
-        let mut r = record(ProgramState::Blocked, 10);
-        r.kind = Some(BlockedKind::Permission);
-        r.msg = Some("approve Bash: ls".to_string());
-        p.program_status = vec![r];
-        let v = build(&[session("s", false, vec![p])]);
-        let e = &v[0].entries[0];
+    fn needs_you_carries_kind_and_message() {
+        let mut i = agent(0, "Sidebar test file", AttentionStatus::NeedsYou, "claude-code");
+        i.attention.detail.kind = Some(BlockedKind::Permission);
+        i.attention.detail.body = Some("approve Bash: ls".to_string());
+        i.attention.text = "needs approval: approve Bash: ls".to_string();
+        let e = entry_from_item(&i).unwrap();
         assert_eq!(e.state, PaneState::NeedsYou);
         assert_eq!(e.blocked_kind.as_deref(), Some("permission"));
         assert_eq!(e.message.as_deref(), Some("approve Bash: ls"));
-        assert_eq!(e.since_ms, 10);
-        assert_eq!(v[0].badge, PaneState::NeedsYou);
     }
 
     #[test]
-    fn most_urgent_program_status_record_wins() {
-        let mut p = pane(1);
-        p.program_status = vec![
-            record(ProgramState::Working, 1),
-            record(ProgramState::Blocked, 2),
-            record(ProgramState::Done, 3),
-        ];
-        let v = build(&[session("s", false, vec![p])]);
-        assert_eq!(v[0].entries[0].state, PaneState::NeedsYou);
+    fn message_falls_back_to_attention_text() {
+        let mut i = agent(0, "x", AttentionStatus::NeedsYou, "claude-code");
+        i.attention.text = "needs approval: approve Bash: ls".to_string();
+        assert_eq!(entry_from_item(&i).unwrap().message.as_deref(), Some("needs approval: approve Bash: ls"));
     }
 
     #[test]
-    fn process_name_fallback_detects_agent() {
-        let mut p = pane(2);
-        p.command_state = running("/usr/bin/codex --foo");
-        p.attention.status = AttentionStatus::Working;
-        let v = build(&[session("s", false, vec![p])]);
-        let e = &v[0].entries[0];
+    fn new_output_and_quiet_are_not_listed() {
+        for status in [AttentionStatus::NewOutput, AttentionStatus::Quiet] {
+            assert_eq!(entry_from_item(&agent(1, "a", status, "claude-code")), None, "{status:?}");
+        }
+    }
+
+    #[test]
+    fn idle_item_is_listed_as_idle_agent() {
+        // Zellij only lists idle panes that report a program status, i.e. agents.
+        let i = item(PaneId::Terminal(10), "Review the PR diff", AttentionStatus::Idle, None);
+        let e = entry_from_item(&i).unwrap();
+        assert_eq!(e.state, PaneState::Idle);
         assert!(e.is_agent);
-        assert_eq!(e.state, PaneState::Working);
-        assert_eq!(e.label, "/usr/bin/codex --foo");
     }
 
     #[test]
-    fn non_agent_shown_only_when_failed_or_needs_you() {
-        let mut failed = pane(1);
-        failed.attention.status = AttentionStatus::Failed;
-        let v = build(&[session("s", false, vec![failed])]);
-        assert_eq!(v[0].entries.len(), 1);
-        assert!(!v[0].entries[0].is_agent);
-        assert_eq!(v[0].badge, PaneState::Failed);
-
-        let mut noisy = pane(1);
-        noisy.attention.status = AttentionStatus::NewOutput;
-        let v = build(&[session("s", false, vec![noisy])]);
-        assert!(v[0].entries.is_empty());
-        assert_eq!(v[0].badge, PaneState::Idle);
+    fn muted_and_plugin_items_are_skipped() {
+        let mut muted = agent(1, "a", AttentionStatus::NeedsYou, "claude-code");
+        muted.attention.muted = Some(MuteScope::Pane);
+        assert_eq!(entry_from_item(&muted), None);
+        let plugin = item(PaneId::Plugin(3), "bar", AttentionStatus::Failed, None);
+        assert_eq!(entry_from_item(&plugin), None);
     }
 
     #[test]
-    fn plugin_panes_are_skipped() {
-        let mut p = pane(9);
-        p.is_plugin = true;
-        p.attention.status = AttentionStatus::NeedsYou;
-        let v = build(&[session("s", false, vec![p])]);
-        assert!(v[0].entries.is_empty());
+    fn failed_shell_command_is_listed_but_not_an_agent() {
+        let i = item(PaneId::Terminal(4), "dev server", AttentionStatus::Failed, Some(AttentionSource::ShellCommand));
+        let e = entry_from_item(&i).unwrap();
+        assert!(!e.is_agent);
+        assert_eq!(e.state, PaneState::Failed);
     }
 
     #[test]
-    fn working_count_and_ordering() {
-        let mut a1 = pane(1);
-        a1.program_status = vec![record(ProgramState::Working, 1)];
-        let mut a2 = pane(2);
-        a2.program_status = vec![record(ProgramState::Working, 1)];
-        let sessions = [session("b", false, vec![a1, a2]), session("a", true, vec![])];
+    fn label_falls_back_to_app_then_pane_id() {
+        let e = entry_from_item(&agent(5, "", AttentionStatus::Done, "claude-code")).unwrap();
+        assert_eq!(e.label, "claude-code");
+        let i = item(PaneId::Terminal(6), "  ", AttentionStatus::Failed, None);
+        assert_eq!(entry_from_item(&i).unwrap().label, "pane 6");
+    }
+
+    #[test]
+    fn since_falls_back_to_changed_ms() {
+        let mut i = agent(1, "a", AttentionStatus::Working, "codex");
+        i.attention.since_ms = 0;
+        i.attention.changed_ms = 77;
+        assert_eq!(entry_from_item(&i).unwrap().since_ms, 77);
+    }
+
+    #[test]
+    fn sessions_badges_counts_and_order() {
+        let attention = vec![
+            session_attention(
+                "b",
+                vec![
+                    agent(1, "one", AttentionStatus::Working, "codex"),
+                    agent(2, "two", AttentionStatus::Working, "claude-code"),
+                    item(PaneId::Terminal(3), "nvim", AttentionStatus::NewOutput, Some(AttentionSource::UnseenOutput)),
+                ],
+            ),
+            session_attention("c", vec![agent(1, "x", AttentionStatus::NeedsYou, "claude-code")]),
+        ];
+        let sessions = [live("c", false), live("b", false), live("a", true)];
         let resurrectable = [("z".to_string(), Duration::from_secs(5))];
 
-        let v = build_sessions(&sessions, &resurrectable, &Config::default(), &BTreeMap::new());
+        let v = build_sessions(&sessions, &resurrectable, &attention, &Config::default());
         let names: Vec<&str> = v.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, vec!["a", "b", "z"]);
-        assert_eq!(v[1].working_agents, 2);
+        assert_eq!(names, vec!["a", "b", "c", "z"]);
         assert!(v[0].is_current);
-        assert!(v[2].exited);
-        assert!(v[2].entries.is_empty());
+        assert_eq!(v[0].badge, PaneState::Idle);
+        assert!(v[0].entries.is_empty());
+        assert_eq!(v[1].entries.len(), 2);
+        assert_eq!(v[1].working_agents, 2);
+        assert_eq!(v[1].badge, PaneState::Working);
+        assert_eq!(v[2].badge, PaneState::NeedsYou);
+        assert!(v[3].exited);
+        assert!(v[3].entries.is_empty());
 
         let config = Config { show_exited: false, ..Config::default() };
-        let v = build_sessions(&sessions, &resurrectable, &config, &BTreeMap::new());
-        assert_eq!(v.len(), 2);
+        assert_eq!(build_sessions(&sessions, &resurrectable, &attention, &config).len(), 3);
     }
 
     #[test]
-    fn label_falls_back_from_default_title() {
-        let mut p = pane(3);
-        p.program_status = vec![record(ProgramState::Working, 1)];
-        let v = build(&[session("s", false, vec![p])]);
-        assert_eq!(v[0].entries[0].label, "claude-code");
+    fn non_agent_working_is_not_counted() {
+        let attention = vec![session_attention(
+            "b",
+            vec![item(PaneId::Terminal(1), "build", AttentionStatus::Working, Some(AttentionSource::ShellCommand))],
+        )];
+        let v = build_sessions(&[live("b", false)], &[], &attention, &Config::default());
+        assert_eq!(v[0].working_agents, 0);
+        assert_eq!(v[0].badge, PaneState::Working);
     }
 
     #[test]
-    fn current_done_acks_only_for_current_session() {
-        let acks = current_done_acks(&[fixture_session("s", true)]);
-        let mut expected = BTreeMap::new();
-        expected.insert(done_key("s", 0), fixture_done_updated_ms());
-        assert_eq!(acks, expected);
-        assert!(current_done_acks(&[fixture_session("s", false)]).is_empty());
+    fn resurrectable_name_that_is_also_live_is_not_duplicated() {
+        let resurrectable = [("a".to_string(), Duration::from_secs(1))];
+        let v = build_sessions(&[live("a", true)], &resurrectable, &[], &Config::default());
+        assert_eq!(v.len(), 1);
+        assert!(!v[0].exited);
     }
 }

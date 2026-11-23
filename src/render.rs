@@ -87,6 +87,10 @@ pub fn entry_line(entry: &PaneEntry, selected: bool, now_ms: u64, width: usize) 
     compose(&prefix, &entry.label, &right, width)
 }
 
+pub fn empty_line(width: usize) -> String {
+    truncate("     no agents", width)
+}
+
 pub fn detail_line(entry: &PaneEntry, width: usize) -> Option<String> {
     let message = entry.message.as_ref()?;
     if width < 12 {
@@ -199,6 +203,13 @@ mod tests {
         assert!(d.starts_with("     approve Bash"), "{d:?}");
         assert!(width_of(&d) <= 30);
         assert_eq!(detail_line(&e, 11), None);
+    }
+
+    #[test]
+    fn empty_line_says_no_agents() {
+        assert_eq!(empty_line(22), "     no agents");
+        assert_eq!(empty_line(8), "     no…");
+        assert_eq!(empty_line(0), "");
     }
 
     #[test]

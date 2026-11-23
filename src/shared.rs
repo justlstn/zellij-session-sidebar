@@ -1,6 +1,6 @@
 //! UI state shared by every plugin instance (all tabs, all sessions) through a small file.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -13,12 +13,11 @@ pub const STATE_PATH: &str = "/tmp/zellij-session-sidebar.json";
 pub struct SharedState {
     pub open: bool,
     pub expanded: BTreeSet<String>,
-    pub seen_done: BTreeMap<String, u64>,
 }
 
 impl Default for SharedState {
     fn default() -> Self {
-        SharedState { open: true, expanded: BTreeSet::new(), seen_done: BTreeMap::new() }
+        SharedState { open: true, expanded: BTreeSet::new() }
     }
 }
 
@@ -34,18 +33,6 @@ pub fn save(path: &Path, state: &SharedState) -> std::io::Result<()> {
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, json)?;
     std::fs::rename(&tmp, path)
-}
-
-pub fn merge_acks(state: &mut SharedState, acks: &BTreeMap<String, u64>) -> bool {
-    let mut changed = false;
-    for (key, &value) in acks {
-        let stored = state.seen_done.entry(key.clone()).or_insert(0);
-        if value > *stored {
-            *stored = value;
-            changed = true;
-        }
-    }
-    changed
 }
 
 #[cfg(test)]
@@ -65,7 +52,6 @@ mod tests {
         let mut state = SharedState::default();
         state.open = false;
         state.expanded.insert("blog".into());
-        state.seen_done.insert("blog:3".into(), 42);
         save(&path, &state).unwrap();
         assert_eq!(load(&path), state);
     }
@@ -92,17 +78,5 @@ mod tests {
         let state = load(&path);
         assert!(state.open);
         assert!(state.expanded.contains("a"));
-    }
-
-    #[test]
-    fn merge_acks_reports_change_only_when_raised() {
-        let mut state = SharedState::default();
-        let acks = |v: u64| BTreeMap::from([("s:1".to_string(), v)]);
-        assert!(merge_acks(&mut state, &acks(5)));
-        assert!(!merge_acks(&mut state, &acks(5)));
-        assert!(merge_acks(&mut state, &acks(9)));
-        assert_eq!(state.seen_done["s:1"], 9);
-        assert!(!merge_acks(&mut state, &acks(3)));
-        assert_eq!(state.seen_done["s:1"], 9);
     }
 }

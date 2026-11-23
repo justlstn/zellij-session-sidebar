@@ -17,7 +17,6 @@ pub struct Config {
     pub mode: Mode,
     pub width: usize,
     pub side: Side,
-    pub agents: Vec<String>,
     pub show_exited: bool,
 }
 
@@ -27,10 +26,6 @@ impl Default for Config {
             mode: Mode::Floating,
             width: 22,
             side: Side::Right,
-            agents: ["claude", "codex", "opencode", "aider", "gemini"]
-                .iter()
-                .map(|s| s.to_string())
-                .collect(),
             show_exited: true,
         }
     }
@@ -56,9 +51,6 @@ impl Config {
                     Ok(width) if width > 0 => Some(config.width = width),
                     _ => None,
                 },
-                "agents" => Some(
-                    config.agents = value.split_whitespace().map(str::to_string).collect(),
-                ),
                 "show_exited" => match value {
                     "true" => Some(config.show_exited = true),
                     "false" => Some(config.show_exited = false),
@@ -88,7 +80,6 @@ mod tests {
         assert_eq!(c.mode, Mode::Floating);
         assert_eq!(c.width, 22);
         assert_eq!(c.side, Side::Right);
-        assert_eq!(c.agents, vec!["claude", "codex", "opencode", "aider", "gemini"]);
         assert!(c.show_exited);
     }
 
@@ -98,13 +89,11 @@ mod tests {
             ("mode", "docked"),
             ("width", "30"),
             ("side", "left"),
-            ("agents", "claude  foo"),
             ("show_exited", "false"),
         ]));
         assert_eq!(c.mode, Mode::Docked);
         assert_eq!(c.width, 30);
         assert_eq!(c.side, Side::Left);
-        assert_eq!(c.agents, vec!["claude", "foo"]);
         assert!(!c.show_exited);
     }
 

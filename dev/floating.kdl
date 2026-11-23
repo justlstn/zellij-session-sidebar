@@ -1,0 +1,9 @@
+// Dev layout for floating mode: no sidebar pane; open it with
+// zellij -s sidebar-float action pipe --plugin file:target/wasm32-wasip1/release/zellij-session-sidebar.wasm \
+//   --floating-plugin true --plugin-configuration mode=floating --name toggle
+layout {
+    pane size=1 borderless=true {
+        plugin location="compact-bar"
+    }
+    pane
+}
