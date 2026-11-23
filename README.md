@@ -119,8 +119,9 @@ to your panes and leaves the sidebar open. Open/closed is shared by all sessions
 same when you switch. Set `close_on_jump true` to have it close after every jump instead, like
 the floating panel.
 
-Closing a tab's last pane still closes the tab (and the session, if it was the last tab), even
-though the sidebar is a pane too.
+The sidebar stays out of the way of your panes: closing a tab's last pane still closes the tab
+(and the session, if it was the last tab), and a new pane opened while the sidebar is focused
+opens floating instead of splitting the narrow sidebar column.
 
 ## Keys (while the sidebar is focused)
 

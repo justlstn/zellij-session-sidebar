@@ -2,6 +2,10 @@
 //!
 //! - Zellij closes a tab when its last pane closes, but a docked sidebar is a pane too, so
 //!   without [`LastPaneWatch`] the tab would stay open with nothing in it but the sidebar.
+//! - Zellij opens a new pane by splitting the focused one, so a new pane opened while the
+//!   sidebar is focused lands inside the narrow sidebar column; [`split_from_sidebar`] spots it.
+
+use std::collections::BTreeSet;
 
 #[derive(Debug, Default)]
 pub struct LastPaneWatch {
@@ -19,9 +23,41 @@ impl LastPaneWatch {
     }
 }
 
+/// Tiled terminal panes in our tab that were split off the sidebar: those that appeared since
+/// the last update while the sidebar was focused.
+pub fn split_from_sidebar(was_focused: bool, known: &BTreeSet<u32>, now: &[u32]) -> Vec<u32> {
+    if !was_focused {
+        return Vec::new();
+    }
+    now.iter()
+        .copied()
+        .filter(|id| !known.contains(id))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn set(ids: &[u32]) -> BTreeSet<u32> {
+        ids.iter().copied().collect()
+    }
+
+    #[test]
+    fn new_pane_while_sidebar_focused_is_split_from_it() {
+        assert_eq!(split_from_sidebar(true, &set(&[1]), &[1, 2]), vec![2]);
+    }
+
+    #[test]
+    fn new_pane_while_another_pane_focused_is_left_alone() {
+        assert!(split_from_sidebar(false, &set(&[1]), &[1, 2]).is_empty());
+    }
+
+    #[test]
+    fn closed_or_unchanged_panes_are_not_reported() {
+        assert!(split_from_sidebar(true, &set(&[1, 2]), &[1, 2]).is_empty());
+        assert!(split_from_sidebar(true, &set(&[1, 2]), &[1]).is_empty());
+    }
 
     #[test]
     fn closes_once_when_the_last_terminal_goes() {

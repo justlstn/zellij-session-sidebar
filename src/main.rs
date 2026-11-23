@@ -6,7 +6,7 @@ mod rows;
 mod shared;
 mod tab_guard;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -42,6 +42,8 @@ struct State {
     scroll: usize,
     line_to_row: Vec<Option<usize>>,
     last_pane: tab_guard::LastPaneWatch,
+    /// Tiled terminal panes in our tab as of the last update.
+    tiled_terminals: BTreeSet<u32>,
 }
 
 register_plugin!(State);
@@ -129,6 +131,7 @@ impl State {
             // Floating panes live in the viewport (UI panes excluded), so position within it.
             self.viewport_columns = tab.viewport_columns;
         }
+        let was_focused = self.own_focused;
         if let Some((in_active_tab, focused)) =
             pane_presence(own_tab, active_tab.map(|t| t.position))
         {
@@ -141,6 +144,19 @@ impl State {
                 .panes
                 .get(&position)
                 .map_or(&[][..], |p| &p[..]);
+            if self.config.mode == Mode::Docked {
+                // A pane opened while we are focused splits us; float it out of our column.
+                let tiled: Vec<u32> = tab_panes
+                    .iter()
+                    .filter(|p| !p.is_plugin && !p.is_floating && !p.is_suppressed)
+                    .map(|p| p.id)
+                    .collect();
+                for id in tab_guard::split_from_sidebar(was_focused, &self.tiled_terminals, &tiled)
+                {
+                    toggle_pane_embed_or_eject_for_pane_id_with_focus(PaneId::Terminal(id), true);
+                }
+                self.tiled_terminals = tiled.into_iter().collect();
+            }
             // We keep the tab alive after its last pane closes; close it the way Zellij would.
             let terminals = tab_panes.iter().filter(|p| !p.is_plugin).count();
             if self.last_pane.update(terminals) {
