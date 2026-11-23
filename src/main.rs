@@ -1,4 +1,7 @@
 mod config;
+mod model;
+#[cfg(test)]
+mod test_support;
 
 use std::collections::BTreeMap;
 use zellij_tile::prelude::*;
