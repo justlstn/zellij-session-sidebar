@@ -214,7 +214,11 @@ impl State {
                 focus_session_pane(&view.name, pane);
             }
         }
-        self.release();
+        if release_after_activate(self.config.mode, matches!(row, Row::Entry { .. })) {
+            self.release();
+        } else {
+            self.own_focused = false;
+        }
     }
 
     fn toggle_expanded(&mut self) {
@@ -449,5 +453,24 @@ impl ZellijPlugin for State {
             print_text_with_coordinates(self.style(text, kind, selected), 0, y, Some(cols), None);
             self.line_to_row.push(*row);
         }
+    }
+}
+
+/// After Enter: should the sidebar hand focus back (docked) or close (floating)?
+/// Docked + agent row: no — focus was just moved to that agent's pane.
+fn release_after_activate(mode: Mode, on_entry: bool) -> bool {
+    mode == Mode::Floating || !on_entry
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn docked_enter_on_agent_keeps_focus_on_the_agent() {
+        assert!(!release_after_activate(Mode::Docked, true));
+        assert!(release_after_activate(Mode::Docked, false));
+        assert!(release_after_activate(Mode::Floating, true));
+        assert!(release_after_activate(Mode::Floating, false));
     }
 }

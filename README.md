@@ -68,6 +68,9 @@ keybinds {
 
 The panel appears at the right edge, full height. It closes after you jump or press `Esc`.
 
+Known limitation: the floating panel belongs to the tab where it was first opened, so toggling it
+from another tab may switch you back to that tab.
+
 ### Docked — always on screen
 
 Add the plugin with `mode "docked"`, put a pane for it in your layout (in the

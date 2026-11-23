@@ -1,15 +1,32 @@
 //! Turn session views and pane entries into fixed-width text lines.
 
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
 use crate::model::{PaneEntry, PaneState, SessionView};
 
+/// Width in terminal columns (CJK and emoji take two).
+fn columns(s: &str) -> usize {
+    UnicodeWidthStr::width(s)
+}
+
+/// Fit `s` into `width` columns, ending with `…` when it had to be cut.
 pub fn truncate(s: &str, width: usize) -> String {
-    if s.chars().count() <= width {
+    if columns(s) <= width {
         return s.to_string();
     }
     if width == 0 {
         return String::new();
     }
-    let mut out: String = s.chars().take(width - 1).collect();
+    let mut out = String::new();
+    let mut used = 0;
+    for c in s.chars() {
+        let w = c.width().unwrap_or(0);
+        if used + w > width - 1 {
+            break;
+        }
+        out.push(c);
+        used += w;
+    }
     out.push('…');
     out
 }
@@ -44,18 +61,18 @@ pub fn badge_text(view: &SessionView) -> String {
     }
 }
 
-/// `prefix` + `text` (truncated) + padding + `right`, exactly `width` chars.
-/// `right` is dropped when it would leave no room for at least one char of `text`.
+/// `prefix` + `text` (truncated) + padding + `right`, exactly `width` columns.
+/// `right` is dropped when it would leave no room for at least one column of `text`.
 fn compose(prefix: &str, text: &str, right: &str, width: usize) -> String {
-    let prefix_len = prefix.chars().count();
+    let prefix_len = columns(prefix);
     if width <= prefix_len {
-        return prefix.chars().take(width).collect();
+        return truncate(prefix, width).replace('…', " ");
     }
-    let right_len = right.chars().count();
+    let right_len = columns(right);
     let show_right = right_len > 0 && prefix_len + 2 + right_len <= width;
     let room = width - prefix_len - if show_right { 1 + right_len } else { 0 };
     let text = truncate(text, room);
-    let pad = room - text.chars().count() + usize::from(show_right);
+    let pad = room - columns(&text) + usize::from(show_right);
     let mut line = String::with_capacity(width * 3);
     line.push_str(prefix);
     line.push_str(&text);
@@ -203,6 +220,27 @@ mod tests {
         assert!(d.starts_with("     approve Bash"), "{d:?}");
         assert!(width_of(&d) <= 30);
         assert_eq!(detail_line(&e, 11), None);
+    }
+
+    fn columns(s: &str) -> usize {
+        unicode_width::UnicodeWidthStr::width(s)
+    }
+
+    #[test]
+    fn wide_characters_fit_the_width_and_keep_the_badge() {
+        let line = session_line(&view("漢字のセッション名前", PaneState::NeedsYou), false, 16);
+        assert!(columns(&line) <= 16, "{line:?} is {} columns", columns(&line));
+        assert!(line.ends_with('!'), "{line:?}");
+        let e = PaneEntry { label: "🚀🚀🚀🚀🚀🚀🚀🚀 deploy".to_string(), ..entry(PaneState::Failed, 0) };
+        let line = entry_line(&e, false, 0, 20);
+        assert!(columns(&line) <= 20, "{line:?} is {} columns", columns(&line));
+        assert!(line.ends_with("failed"), "{line:?}");
+    }
+
+    #[test]
+    fn truncate_counts_columns() {
+        assert_eq!(truncate("漢字漢字", 5), "漢字…");
+        assert_eq!(truncate("漢字", 4), "漢字");
     }
 
     #[test]

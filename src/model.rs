@@ -84,20 +84,31 @@ pub fn entry_from_item(item: &AttentionItem) -> Option<PaneEntry> {
     }
     let state = listed_state(attention.status)?;
     let detail = &attention.detail;
-    let label = non_blank(&item.pane_title)
+    let is_agent = state == PaneState::Idle
+        || attention.source == Some(AttentionSource::ProgramStatus)
+        || detail.app.is_some();
+    // Other panes (a dev server, a finished build) are listed only when they need you.
+    if !is_agent && !matches!(state, PaneState::NeedsYou | PaneState::Failed) {
+        return None;
+    }
+    let title = sanitize_display_text(&item.pane_title);
+    let label = non_blank(&title)
         .or(detail.app.as_deref())
         .map(str::to_string)
         .unwrap_or_else(|| format!("pane {pane_id}"));
+    let message = detail
+        .body
+        .as_deref()
+        .map(sanitize_display_text)
+        .or_else(|| non_blank(&sanitize_display_text(&attention.text)).map(str::to_string));
     Some(PaneEntry {
         pane_id,
         label,
         state,
-        is_agent: state == PaneState::Idle
-            || attention.source == Some(AttentionSource::ProgramStatus)
-            || detail.app.is_some(),
+        is_agent,
         since_ms: if attention.since_ms != 0 { attention.since_ms } else { attention.changed_ms },
         blocked_kind: detail.kind.map(|k| format!("{k:?}").to_lowercase()),
-        message: detail.body.clone().or_else(|| non_blank(&attention.text).map(str::to_string)),
+        message,
     })
 }
 
@@ -290,14 +301,27 @@ mod tests {
     }
 
     #[test]
-    fn non_agent_working_is_not_counted() {
+    fn non_agent_working_or_done_is_not_listed() {
+        for status in [AttentionStatus::Working, AttentionStatus::Done] {
+            let i = item(PaneId::Terminal(1), "dev server", status, Some(AttentionSource::ShellCommand));
+            assert_eq!(entry_from_item(&i), None, "{status:?}");
+        }
         let attention = vec![session_attention(
             "b",
             vec![item(PaneId::Terminal(1), "build", AttentionStatus::Working, Some(AttentionSource::ShellCommand))],
         )];
         let v = build_sessions(&[live("b", false)], &[], &attention, &Config::default());
-        assert_eq!(v[0].working_agents, 0);
-        assert_eq!(v[0].badge, PaneState::Working);
+        assert!(v[0].entries.is_empty());
+        assert_eq!(v[0].badge, PaneState::Idle);
+    }
+
+    #[test]
+    fn control_characters_are_removed_from_label_and_message() {
+        let mut i = agent(1, "fix\tauth\nbug", AttentionStatus::NeedsYou, "claude-code");
+        i.attention.detail.body = Some("approve Bash:\nrm -rf \u{1b}[31mx".to_string());
+        let e = entry_from_item(&i).unwrap();
+        assert_eq!(e.label, "fixauthbug");
+        assert!(!e.message.unwrap().chars().any(char::is_control));
     }
 
     #[test]
