@@ -150,7 +150,18 @@ pub fn build_sessions(
     attention: &[GlobalSessionAttention],
     config: &Config,
 ) -> Vec<SessionView> {
-    let mut views: Vec<SessionView> = live
+    // Every session that answers attention scans is running too: a new one shows up there
+    // before get_session_list() can see it.
+    let mut running: Vec<LiveSession> = live.to_vec();
+    for session in attention {
+        if !running.iter().any(|s| s.name == session.name) {
+            running.push(LiveSession {
+                name: session.name.clone(),
+                is_current: session.is_current,
+            });
+        }
+    }
+    let mut views: Vec<SessionView> = running
         .iter()
         .map(|s| session_view(&s.name, s.is_current, attention))
         .collect();
@@ -159,7 +170,7 @@ pub fn build_sessions(
     if config.show_exited {
         let mut exited: Vec<SessionView> = resurrectable
             .iter()
-            .filter(|(name, _)| !live.iter().any(|s| &s.name == name))
+            .filter(|(name, _)| !running.iter().any(|s| &s.name == name))
             .map(|(name, _)| SessionView {
                 name: name.clone(),
                 is_current: false,
@@ -426,5 +437,25 @@ mod tests {
         let v = build_sessions(&[live("a", true)], &resurrectable, &[], &Config::default());
         assert_eq!(v.len(), 1);
         assert!(!v[0].exited);
+    }
+
+    #[test]
+    fn session_known_only_from_attention_is_live() {
+        // A new session answers attention scans before it writes the metadata that
+        // get_session_list() reads, so for a while it is missing from `live`.
+        let resurrectable = [("new".to_string(), Duration::from_secs(1))];
+        let attention = vec![
+            session_attention("a", vec![]),
+            session_attention("new", vec![]),
+        ];
+        let v = build_sessions(
+            &[live("a", true)],
+            &resurrectable,
+            &attention,
+            &Config::default(),
+        );
+        let names: Vec<(&str, bool)> = v.iter().map(|s| (s.name.as_str(), s.exited)).collect();
+        assert_eq!(names, vec![("a", false), ("new", false)]);
+        assert!(v[0].is_current);
     }
 }
