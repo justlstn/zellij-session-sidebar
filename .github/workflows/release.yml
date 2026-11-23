@@ -1,0 +1,42 @@
+name: Release
+
+# Push a tag like v0.1.0 (matching the version in Cargo.toml) to publish a release
+# with the ready-to-use zellij-session-sidebar.wasm attached.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1
+
+      - name: Check tag matches Cargo.toml version
+        run: |
+          version="$(cargo pkgid | sed 's/.*[#@]//')"
+          if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match Cargo.toml version $version" >&2
+            exit 1
+          fi
+
+      - name: Test
+        run: cargo test
+
+      - name: Build plugin
+        run: cargo build --release --target wasm32-wasip1
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: target/wasm32-wasip1/release/zellij-session-sidebar.wasm
+          generate_release_notes: true

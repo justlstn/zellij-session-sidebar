@@ -39,6 +39,18 @@ Badges, most urgent first: `!` needs you · `✗` failed · `▶` working (`▶2
 
 ## Install
 
+Download `zellij-session-sidebar.wasm` from the
+[latest release](https://github.com/justlstn/zellij-session-sidebar/releases/latest) into your Zellij
+plugins folder — that's the whole install:
+
+```sh
+mkdir -p ~/.config/zellij/plugins && \
+  curl -L "https://github.com/justlstn/zellij-session-sidebar/releases/latest/download/zellij-session-sidebar.wasm" \
+  -o ~/.config/zellij/plugins/zellij-session-sidebar.wasm
+```
+
+Or build it yourself:
+
 ```sh
 cargo build --release --target wasm32-wasip1
 cp target/wasm32-wasip1/release/zellij-session-sidebar.wasm ~/.config/zellij/plugins/
@@ -131,8 +143,19 @@ Sessions with an agent that needs you are expanded automatically.
 ```sh
 cargo test                                         # unit tests (host)
 cargo build --release --target wasm32-wasip1       # plugin
+# from the repo root (the dev layouts load target/wasm32-wasip1/release/zellij-session-sidebar.wasm)
 zellij attach --create-background sidebar-dev options --default-layout $PWD/dev/docked.kdl
 ```
+
+## Releasing
+
+Bump `version` in `Cargo.toml`, commit, then push a matching tag:
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+The release workflow tests, builds and attaches `zellij-session-sidebar.wasm` to a GitHub release.
 
 ## License
 
