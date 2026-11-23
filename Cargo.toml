@@ -1,0 +1,16 @@
+[package]
+name = "zellij-session-sidebar"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Zellij plugin: a sidebar listing all sessions with agent attention state"
+
+[dependencies]
+zellij-tile = "=0.46.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = "debuginfo"
