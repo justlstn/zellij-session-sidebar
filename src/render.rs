@@ -76,7 +76,7 @@ fn compose(prefix: &str, text: &str, right: &str, width: usize) -> String {
     let mut line = String::with_capacity(width * 3);
     line.push_str(prefix);
     line.push_str(&text);
-    line.extend(std::iter::repeat(' ').take(pad));
+    line.extend(std::iter::repeat_n(' ', pad));
     if show_right {
         line.push_str(right);
     }
@@ -84,7 +84,11 @@ fn compose(prefix: &str, text: &str, right: &str, width: usize) -> String {
 }
 
 fn marker(selected: bool) -> char {
-    if selected { '›' } else { ' ' }
+    if selected {
+        '›'
+    } else {
+        ' '
+    }
 }
 
 pub fn session_line(view: &SessionView, selected: bool, width: usize) -> String {
@@ -97,7 +101,10 @@ pub fn entry_line(entry: &PaneEntry, selected: bool, now_ms: u64, width: usize) 
     let prefix = format!("{}   {} ", marker(selected), glyph(entry.state));
     let right = match entry.state {
         PaneState::Working | PaneState::Done => format_age(now_ms.saturating_sub(entry.since_ms)),
-        PaneState::NeedsYou => entry.blocked_kind.clone().unwrap_or_else(|| "needs you".to_string()),
+        PaneState::NeedsYou => entry
+            .blocked_kind
+            .clone()
+            .unwrap_or_else(|| "needs you".to_string()),
         PaneState::Failed => "failed".to_string(),
         PaneState::Idle => String::new(),
     };
@@ -166,7 +173,11 @@ mod tests {
 
     #[test]
     fn long_and_unicode_names_truncate_with_ellipsis() {
-        let line = session_line(&view("проект-с-очень-длинным-именем", PaneState::Done), false, 16);
+        let line = session_line(
+            &view("проект-с-очень-длинным-именем", PaneState::Done),
+            false,
+            16,
+        );
         assert_eq!(width_of(&line), 16);
         assert!(line.contains('…'), "{line:?}");
         assert!(line.ends_with('✓'), "{line:?}");
@@ -228,12 +239,27 @@ mod tests {
 
     #[test]
     fn wide_characters_fit_the_width_and_keep_the_badge() {
-        let line = session_line(&view("漢字のセッション名前", PaneState::NeedsYou), false, 16);
-        assert!(columns(&line) <= 16, "{line:?} is {} columns", columns(&line));
+        let line = session_line(
+            &view("漢字のセッション名前", PaneState::NeedsYou),
+            false,
+            16,
+        );
+        assert!(
+            columns(&line) <= 16,
+            "{line:?} is {} columns",
+            columns(&line)
+        );
         assert!(line.ends_with('!'), "{line:?}");
-        let e = PaneEntry { label: "🚀🚀🚀🚀🚀🚀🚀🚀 deploy".to_string(), ..entry(PaneState::Failed, 0) };
+        let e = PaneEntry {
+            label: "🚀🚀🚀🚀🚀🚀🚀🚀 deploy".to_string(),
+            ..entry(PaneState::Failed, 0)
+        };
         let line = entry_line(&e, false, 0, 20);
-        assert!(columns(&line) <= 20, "{line:?} is {} columns", columns(&line));
+        assert!(
+            columns(&line) <= 20,
+            "{line:?} is {} columns",
+            columns(&line)
+        );
         assert!(line.ends_with("failed"), "{line:?}");
     }
 
@@ -257,7 +283,10 @@ mod tests {
         let e = entry(PaneState::Working, 0);
         for w in 0..8 {
             assert!(width_of(&session_line(&v, true, w)) <= w, "session w={w}");
-            assert!(width_of(&entry_line(&e, true, 5_000, w)) <= w, "entry w={w}");
+            assert!(
+                width_of(&entry_line(&e, true, 5_000, w)) <= w,
+                "entry w={w}"
+            );
         }
     }
 

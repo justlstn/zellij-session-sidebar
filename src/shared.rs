@@ -17,7 +17,10 @@ pub struct SharedState {
 
 impl Default for SharedState {
     fn default() -> Self {
-        SharedState { open: true, expanded: BTreeSet::new() }
+        SharedState {
+            open: true,
+            expanded: BTreeSet::new(),
+        }
     }
 }
 
@@ -49,8 +52,10 @@ mod tests {
     #[test]
     fn roundtrip() {
         let path = temp_path("roundtrip");
-        let mut state = SharedState::default();
-        state.open = false;
+        let mut state = SharedState {
+            open: false,
+            ..SharedState::default()
+        };
         state.expanded.insert("blog".into());
         save(&path, &state).unwrap();
         assert_eq!(load(&path), state);

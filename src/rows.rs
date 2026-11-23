@@ -30,7 +30,10 @@ pub fn build_rows(sessions: &[SessionView], expanded: &BTreeSet<String>) -> Vec<
 
 pub fn row_key(sessions: &[SessionView], row: &Row) -> RowKey {
     match *row {
-        Row::Session { session } => RowKey { session: sessions[session].name.clone(), pane: None },
+        Row::Session { session } => RowKey {
+            session: sessions[session].name.clone(),
+            pane: None,
+        },
         Row::Entry { session, entry } => RowKey {
             session: sessions[session].name.clone(),
             pane: Some(sessions[session].entries[entry].pane_id),
@@ -40,10 +43,22 @@ pub fn row_key(sessions: &[SessionView], row: &Row) -> RowKey {
 
 pub fn find_selection(sessions: &[SessionView], rows: &[Row], previous: Option<&RowKey>) -> usize {
     let keys: Vec<RowKey> = rows.iter().map(|row| row_key(sessions, row)).collect();
-    let session_row = |name: &str| keys.iter().position(|k| k.session == name && k.pane.is_none());
+    let session_row = |name: &str| {
+        keys.iter()
+            .position(|k| k.session == name && k.pane.is_none())
+    };
     previous
-        .and_then(|prev| keys.iter().position(|k| k == prev).or_else(|| session_row(&prev.session)))
-        .or_else(|| sessions.iter().find(|s| s.is_current).and_then(|s| session_row(&s.name)))
+        .and_then(|prev| {
+            keys.iter()
+                .position(|k| k == prev)
+                .or_else(|| session_row(&prev.session))
+        })
+        .or_else(|| {
+            sessions
+                .iter()
+                .find(|s| s.is_current)
+                .and_then(|s| session_row(&s.name))
+        })
         .unwrap_or(0)
 }
 
@@ -90,21 +105,36 @@ mod tests {
 
     #[test]
     fn collapsed_by_default_entries_hidden() {
-        let s = vec![view("a", PaneState::Working, &[1, 2]), view("b", PaneState::Idle, &[3])];
+        let s = vec![
+            view("a", PaneState::Working, &[1, 2]),
+            view("b", PaneState::Idle, &[3]),
+        ];
         let rows = build_rows(&s, &BTreeSet::new());
-        assert_eq!(rows, vec![Row::Session { session: 0 }, Row::Session { session: 1 }]);
+        assert_eq!(
+            rows,
+            vec![Row::Session { session: 0 }, Row::Session { session: 1 }]
+        );
     }
 
     #[test]
     fn expanded_session_lists_entries() {
-        let s = vec![view("a", PaneState::Working, &[1, 2]), view("b", PaneState::Idle, &[])];
+        let s = vec![
+            view("a", PaneState::Working, &[1, 2]),
+            view("b", PaneState::Idle, &[]),
+        ];
         let rows = build_rows(&s, &expanded(&["a"]));
         assert_eq!(
             rows,
             vec![
                 Row::Session { session: 0 },
-                Row::Entry { session: 0, entry: 0 },
-                Row::Entry { session: 0, entry: 1 },
+                Row::Entry {
+                    session: 0,
+                    entry: 0
+                },
+                Row::Entry {
+                    session: 0,
+                    entry: 1
+                },
                 Row::Session { session: 1 },
             ]
         );
@@ -114,7 +144,16 @@ mod tests {
     fn needs_you_auto_expands() {
         let s = vec![view("a", PaneState::NeedsYou, &[7])];
         let rows = build_rows(&s, &BTreeSet::new());
-        assert_eq!(rows, vec![Row::Session { session: 0 }, Row::Entry { session: 0, entry: 0 }]);
+        assert_eq!(
+            rows,
+            vec![
+                Row::Session { session: 0 },
+                Row::Entry {
+                    session: 0,
+                    entry: 0
+                }
+            ]
+        );
     }
 
     #[test]
@@ -128,24 +167,48 @@ mod tests {
     #[test]
     fn row_key_identifies_session_and_pane() {
         let s = vec![view("a", PaneState::Working, &[5])];
-        assert_eq!(row_key(&s, &Row::Session { session: 0 }), RowKey { session: "a".into(), pane: None });
         assert_eq!(
-            row_key(&s, &Row::Entry { session: 0, entry: 0 }),
-            RowKey { session: "a".into(), pane: Some(5) }
+            row_key(&s, &Row::Session { session: 0 }),
+            RowKey {
+                session: "a".into(),
+                pane: None
+            }
+        );
+        assert_eq!(
+            row_key(
+                &s,
+                &Row::Entry {
+                    session: 0,
+                    entry: 0
+                }
+            ),
+            RowKey {
+                session: "a".into(),
+                pane: Some(5)
+            }
         );
     }
 
     #[test]
     fn selection_survives_reorder_and_shrink() {
-        let key = RowKey { session: "b".into(), pane: Some(7) };
+        let key = RowKey {
+            session: "b".into(),
+            pane: Some(7),
+        };
 
         // Same pane still there, now at a different index.
-        let s = vec![view("a", PaneState::Idle, &[]), view("b", PaneState::Working, &[6, 7])];
+        let s = vec![
+            view("a", PaneState::Idle, &[]),
+            view("b", PaneState::Working, &[6, 7]),
+        ];
         let rows = build_rows(&s, &expanded(&["b"]));
         assert_eq!(find_selection(&s, &rows, Some(&key)), 3);
 
         // Pane 7 gone → the session row of b.
-        let s = vec![view("a", PaneState::Idle, &[]), view("b", PaneState::Working, &[6])];
+        let s = vec![
+            view("a", PaneState::Idle, &[]),
+            view("b", PaneState::Working, &[6]),
+        ];
         let rows = build_rows(&s, &expanded(&["b"]));
         assert_eq!(find_selection(&s, &rows, Some(&key)), 1);
 

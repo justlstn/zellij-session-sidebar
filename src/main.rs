@@ -45,7 +45,10 @@ struct State {
 register_plugin!(State);
 
 fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 /// What a printed line is, for styling.
@@ -57,7 +60,9 @@ enum LineKind {
 
 impl State {
     fn own_id(&mut self) -> u32 {
-        *self.own_id.get_or_insert_with(|| get_plugin_ids().plugin_id)
+        *self
+            .own_id
+            .get_or_insert_with(|| get_plugin_ids().plugin_id)
     }
 
     fn save_shared(&self) {
@@ -68,7 +73,12 @@ impl State {
 
     /// Rebuild views and rows from the latest data, keeping the selection on the same item.
     fn rebuild(&mut self) {
-        self.views = build_sessions(&self.live, &self.resurrectable, &self.attention, &self.config);
+        self.views = build_sessions(
+            &self.live,
+            &self.resurrectable,
+            &self.attention,
+            &self.config,
+        );
         self.rows = build_rows(&self.views, &self.shared.expanded);
         self.selected = find_selection(&self.views, &self.rows, self.selected_key.as_ref());
         self.remember_selection();
@@ -82,7 +92,10 @@ impl State {
                 self.live = snapshot
                     .live_sessions
                     .iter()
-                    .map(|s| LiveSession { name: s.name.clone(), is_current: s.is_current_session })
+                    .map(|s| LiveSession {
+                        name: s.name.clone(),
+                        is_current: s.is_current_session,
+                    })
                     .collect();
                 self.resurrectable = snapshot.resurrectable_sessions;
             }
@@ -91,15 +104,23 @@ impl State {
     }
 
     fn remember_selection(&mut self) {
-        self.selected_key = self.rows.get(self.selected).map(|row| row_key(&self.views, row));
+        self.selected_key = self
+            .rows
+            .get(self.selected)
+            .map(|row| row_key(&self.views, row));
     }
 
     /// Track our own pane: focus, whether it is in the active tab, and the viewport width.
     fn track_own_pane(&mut self) {
         let own_id = self.own_id();
-        let Some(current) = self.current.as_ref() else { return };
+        let Some(current) = self.current.as_ref() else {
+            return;
+        };
         let own_tab = current.panes.panes.iter().find_map(|(tab, panes)| {
-            panes.iter().find(|p| p.is_plugin && p.id == own_id).map(|p| (*tab, p.is_focused))
+            panes
+                .iter()
+                .find(|p| p.is_plugin && p.id == own_id)
+                .map(|p| (*tab, p.is_focused))
         });
         let active_tab = current.tabs.iter().find(|t| t.active);
         if let Some(tab) = active_tab {
@@ -134,7 +155,10 @@ impl State {
         }
         let x = match self.config.side {
             Side::Left => "0".to_string(),
-            Side::Right => self.viewport_columns.saturating_sub(self.config.width).to_string(),
+            Side::Right => self
+                .viewport_columns
+                .saturating_sub(self.config.width)
+                .to_string(),
         };
         let coords = FloatingPaneCoordinates::new(
             Some(x),
@@ -200,7 +224,9 @@ impl State {
     }
 
     fn activate(&mut self, index: usize) {
-        let Some(row) = self.rows.get(index).copied() else { return };
+        let Some(row) = self.rows.get(index).copied() else {
+            return;
+        };
         match row {
             Row::Session { session } => {
                 let view = &self.views[session];
@@ -222,7 +248,9 @@ impl State {
     }
 
     fn toggle_expanded(&mut self) {
-        let Some(Row::Session { session }) = self.rows.get(self.selected).copied() else { return };
+        let Some(Row::Session { session }) = self.rows.get(self.selected).copied() else {
+            return;
+        };
         let view = &self.views[session];
         if view.exited {
             return;
@@ -390,7 +418,10 @@ impl ZellijPlugin for State {
                 if let Some(current) = &self.current {
                     // Until the first session list arrives, at least show the current session.
                     if self.live.is_empty() {
-                        self.live.push(LiveSession { name: current.name.clone(), is_current: true });
+                        self.live.push(LiveSession {
+                            name: current.name.clone(),
+                            is_current: true,
+                        });
                     }
                 }
                 self.shared = shared::load(Path::new(STATE_PATH));
@@ -434,7 +465,10 @@ impl ZellijPlugin for State {
 
     fn render(&mut self, rows: usize, cols: usize) {
         let lines = self.lines(cols);
-        let selected_line = lines.iter().position(|(_, row, _)| *row == Some(self.selected)).unwrap_or(0);
+        let selected_line = lines
+            .iter()
+            .position(|(_, row, _)| *row == Some(self.selected))
+            .unwrap_or(0);
         if selected_line < self.scroll {
             self.scroll = selected_line;
         } else if rows > 0 && selected_line >= self.scroll + rows {

@@ -36,33 +36,32 @@ impl Config {
         let mut config = Config::default();
         for (key, value) in map {
             let value = value.trim();
-            let ok = match key.as_str() {
-                "mode" => match value {
-                    "floating" => Some(config.mode = Mode::Floating),
-                    "docked" => Some(config.mode = Mode::Docked),
-                    _ => None,
-                },
-                "side" => match value {
-                    "left" => Some(config.side = Side::Left),
-                    "right" => Some(config.side = Side::Right),
-                    _ => None,
-                },
-                "width" => match value.parse::<usize>() {
-                    Ok(width) if width > 0 => Some(config.width = width),
-                    _ => None,
-                },
-                "show_exited" => match value {
-                    "true" => Some(config.show_exited = true),
-                    "false" => Some(config.show_exited = false),
-                    _ => None,
-                },
-                _ => Some(()), // unrelated keys are ignored
-            };
-            if ok.is_none() {
-                eprintln!("zellij-session-sidebar: invalid value {value:?} for {key:?}, using default");
+            if !config.apply(key, value) {
+                eprintln!(
+                    "zellij-session-sidebar: invalid value {value:?} for {key:?}, using default"
+                );
             }
         }
         config
+    }
+
+    /// Apply one setting; returns `false` when the value is invalid. Unrelated keys are ignored.
+    fn apply(&mut self, key: &str, value: &str) -> bool {
+        match (key, value) {
+            ("mode", "floating") => self.mode = Mode::Floating,
+            ("mode", "docked") => self.mode = Mode::Docked,
+            ("side", "left") => self.side = Side::Left,
+            ("side", "right") => self.side = Side::Right,
+            ("width", width) => match width.parse::<usize>() {
+                Ok(width) if width > 0 => self.width = width,
+                _ => return false,
+            },
+            ("show_exited", "true") => self.show_exited = true,
+            ("show_exited", "false") => self.show_exited = false,
+            ("mode" | "side" | "show_exited", _) => return false,
+            _ => {}
+        }
+        true
     }
 }
 
@@ -71,7 +70,10 @@ mod tests {
     use super::*;
 
     fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
-        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
     }
 
     #[test]
