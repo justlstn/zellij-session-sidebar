@@ -25,6 +25,8 @@ struct State {
     live: Vec<LiveSession>,
     resurrectable: Vec<(String, Duration)>,
     attention: Vec<GlobalSessionAttention>,
+    /// Zellij's attention tracking is off (`attention { enabled false }`), so no agents show.
+    attention_disabled: bool,
     views: Vec<SessionView>,
     rows: Vec<Row>,
     selected: usize,
@@ -284,6 +286,9 @@ impl State {
     fn lines(&self, width: usize) -> Vec<(String, Option<usize>, LineKind)> {
         let now = now_ms();
         let mut lines = Vec::new();
+        if self.attention_disabled {
+            lines.push((render::attention_off_line(width), None, LineKind::Detail));
+        }
         for (index, row) in self.rows.iter().enumerate() {
             let selected = index == self.selected;
             match *row {
@@ -411,6 +416,7 @@ impl ZellijPlugin for State {
                     self.refresh_session_list();
                 }
                 self.attention = global.sessions;
+                self.attention_disabled = global.attention_disabled;
                 self.rebuild();
                 true
             }
@@ -529,6 +535,23 @@ fn toggle_action(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn says_so_when_attention_is_off() {
+        let mut state = State {
+            live: vec![LiveSession {
+                name: "blog".into(),
+                is_current: true,
+            }],
+            ..State::default()
+        };
+        state.rebuild();
+        let first = |state: &State| state.lines(22)[0].0.clone();
+        assert!(first(&state).contains("blog"));
+        state.attention_disabled = true;
+        assert_eq!(first(&state), render::attention_off_line(22));
+        assert!(state.lines(22)[1].0.contains("blog"));
+    }
 
     fn attention_of(names: &[&str]) -> Vec<GlobalSessionAttention> {
         names

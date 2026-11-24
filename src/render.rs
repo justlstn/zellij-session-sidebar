@@ -128,6 +128,11 @@ pub fn entry_line(entry: &PaneEntry, selected: bool, now_ms: u64, width: usize) 
     compose(&prefix, &entry.label, &right, width)
 }
 
+/// Shown above the list when Zellij's attention tracking is turned off: no agents will appear.
+pub fn attention_off_line(width: usize) -> String {
+    truncate(" attention is off", width)
+}
+
 pub fn empty_line(width: usize) -> String {
     truncate("     no agents", width)
 }
@@ -295,6 +300,12 @@ mod tests {
     fn truncate_counts_columns() {
         assert_eq!(truncate("漢字漢字", 5), "漢字…");
         assert_eq!(truncate("漢字", 4), "漢字");
+    }
+
+    #[test]
+    fn attention_off_line_fits() {
+        assert_eq!(attention_off_line(22), " attention is off");
+        assert_eq!(attention_off_line(8), " attent…");
     }
 
     #[test]

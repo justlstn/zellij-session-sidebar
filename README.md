@@ -33,6 +33,8 @@ Everything comes from Zellij's own attention tracking — no hooks or scripts:
 - Any other pane appears when Zellij flags it: a failed command, a bell or notification asking
   for you.
 - `✓ done` clears once you have seen the pane, the same way Zellij's inbox does.
+- With attention tracking turned off (`attention { enabled false; }`) the panel still lists
+  your sessions and says `attention is off`.
 
 Badges, most urgent first: `!` needs you · `✗` failed · `▶` working (`▶2` = two agents) ·
 `✓` done · `·` idle.
