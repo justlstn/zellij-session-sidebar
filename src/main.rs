@@ -177,20 +177,21 @@ impl State {
     }
 
     fn toggle(&mut self) {
-        if self.own_focused {
-            hide_self();
-        } else {
-            let own = PaneId::Plugin(self.own_id());
-            if let Some(tab) = move_target(self.own_tab, self.active_tab) {
-                // Bring the hidden panel over instead of switching to the tab it was left in.
-                show_pane_with_id(own, true, false);
-                break_panes_to_tab_with_index(&[own], tab, false);
-                self.own_tab = Some(tab);
+        match toggle_action(self.own_focused, self.own_tab, self.active_tab) {
+            ToggleAction::Hide => self.release(),
+            ToggleAction::Show { move_to } => {
+                let own = PaneId::Plugin(self.own_id());
+                if let Some(tab) = move_to {
+                    // Bring the hidden panel over instead of switching to the tab it was left in.
+                    show_pane_with_id(own, true, false);
+                    break_panes_to_tab_with_index(&[own], tab, false);
+                    self.own_tab = Some(tab);
+                }
+                show_self(true);
+                self.positioned = false; // show_self restores the default floating geometry
+                self.position_floating();
+                self.focus_self();
             }
-            show_self(true);
-            self.positioned = false; // show_self restores the default floating geometry
-            self.position_floating();
-            self.focus_self();
         }
     }
 
@@ -499,12 +500,30 @@ fn scroll_to_show(
     scroll
 }
 
-/// The tab to move the panel to before showing it: the active tab, when the panel is elsewhere.
-fn move_target(own_tab: Option<usize>, active_tab: Option<usize>) -> Option<usize> {
-    match (own_tab, active_tab) {
+/// What the toggle key does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ToggleAction {
+    Hide,
+    /// Show and focus the panel, first moving it to tab `move_to` when it is in another tab.
+    Show {
+        move_to: Option<usize>,
+    },
+}
+
+/// From whether the panel is focused, the position of its tab and that of the active tab.
+fn toggle_action(
+    own_focused: bool,
+    own_tab: Option<usize>,
+    active_tab: Option<usize>,
+) -> ToggleAction {
+    if own_focused {
+        return ToggleAction::Hide;
+    }
+    let move_to = match (own_tab, active_tab) {
         (Some(own), Some(active)) if own != active => Some(active),
         _ => None,
-    }
+    };
+    ToggleAction::Show { move_to }
 }
 
 #[cfg(test)]
@@ -567,13 +586,31 @@ mod tests {
     }
 
     #[test]
-    fn panel_in_another_tab_moves_to_the_active_one() {
-        // (panel's tab position, active tab position) → tab to move the panel to
-        assert_eq!(move_target(Some(0), Some(2)), Some(2));
-        assert_eq!(move_target(Some(1), Some(1)), None);
-        // Unknown either way: leave it where it is.
-        assert_eq!(move_target(None, Some(1)), None);
-        assert_eq!(move_target(Some(1), None), None);
+    fn toggle_hides_a_focused_panel() {
+        assert_eq!(toggle_action(true, Some(0), Some(0)), ToggleAction::Hide);
+        assert_eq!(toggle_action(true, Some(0), Some(2)), ToggleAction::Hide);
+    }
+
+    #[test]
+    fn toggle_shows_the_panel_in_the_active_tab() {
+        // (focused, panel's tab position, active tab position)
+        assert_eq!(
+            toggle_action(false, Some(1), Some(1)),
+            ToggleAction::Show { move_to: None }
+        );
+        assert_eq!(
+            toggle_action(false, Some(0), Some(2)),
+            ToggleAction::Show { move_to: Some(2) }
+        );
+        // Unknown either way: show it where it is.
+        assert_eq!(
+            toggle_action(false, None, Some(1)),
+            ToggleAction::Show { move_to: None }
+        );
+        assert_eq!(
+            toggle_action(false, Some(1), None),
+            ToggleAction::Show { move_to: None }
+        );
     }
 
     #[test]
