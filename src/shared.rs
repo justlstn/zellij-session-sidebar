@@ -21,9 +21,15 @@ pub fn load(path: &Path) -> SharedState {
         .unwrap_or_default()
 }
 
-pub fn save(path: &Path, state: &SharedState) -> std::io::Result<()> {
+fn temp_file(path: &Path, writer: &str) -> std::path::PathBuf {
+    path.with_extension(format!("json.{writer}.tmp"))
+}
+
+/// Write through a temp file named after `writer`, so sidebars in other sessions saving at the
+/// same moment never write into or rename each other's temp file.
+pub fn save(path: &Path, state: &SharedState, writer: &str) -> std::io::Result<()> {
     let json = serde_json::to_string(state)?;
-    let tmp = path.with_extension("json.tmp");
+    let tmp = temp_file(path, writer);
     std::fs::write(&tmp, json)?;
     std::fs::rename(&tmp, path)
 }
@@ -40,11 +46,25 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_writers_do_not_share_a_temp_file() {
+        let path = Path::new("/tmp/zellij-session-sidebar.json");
+        assert_ne!(temp_file(path, "1-100"), temp_file(path, "1-200"));
+        assert_ne!(temp_file(path, "1-100"), path);
+    }
+
+    #[test]
+    fn save_leaves_no_temp_file() {
+        let path = temp_path("tidy");
+        save(&path, &SharedState::default(), "w").unwrap();
+        assert!(!temp_file(&path, "w").exists());
+    }
+
+    #[test]
     fn roundtrip() {
         let path = temp_path("roundtrip");
         let mut state = SharedState::default();
         state.expanded.insert("blog".into());
-        save(&path, &state).unwrap();
+        save(&path, &state, "t").unwrap();
         assert_eq!(load(&path), state);
     }
 
@@ -58,7 +78,7 @@ mod tests {
         std::fs::write(&path, "{not json").unwrap();
         assert_eq!(load(&path), SharedState::default());
         // A later save repairs the file.
-        save(&path, &SharedState::default()).unwrap();
+        save(&path, &SharedState::default(), "t").unwrap();
         assert_eq!(load(&path), SharedState::default());
     }
 

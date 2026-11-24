@@ -45,11 +45,18 @@ struct State {
 
 register_plugin!(State);
 
-fn now_ms() -> u64 {
+fn since_epoch() -> Duration {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+        .unwrap_or_default()
+}
+
+fn now_ms() -> u64 {
+    since_epoch().as_millis() as u64
+}
+
+fn now_nanos() -> u128 {
+    since_epoch().as_nanos()
 }
 
 /// What a printed line is, for styling.
@@ -66,8 +73,10 @@ impl State {
             .get_or_insert_with(|| get_plugin_ids().plugin_id)
     }
 
-    fn save_shared(&self) {
-        if let Err(e) = shared::save(Path::new(STATE_PATH), &self.shared) {
+    fn save_shared(&mut self) {
+        // Plugin ids repeat across sessions; the clock tells sessions apart.
+        let writer = format!("{}-{}", self.own_id(), now_nanos());
+        if let Err(e) = shared::save(Path::new(STATE_PATH), &self.shared, &writer) {
             eprintln!("zellij-session-sidebar: cannot save state: {e}");
         }
     }
