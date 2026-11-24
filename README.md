@@ -97,15 +97,40 @@ Sessions with an agent that needs you are expanded automatically.
 
 ## Configuration
 
+Options go in the plugin's block in `config.kdl`:
+
+```kdl
+plugins {
+    session-sidebar location="file:~/.config/zellij/plugins/zellij-session-sidebar.wasm" {
+        width 30
+        border true
+        title "sessions"
+        keep_open true
+        keep_focus false
+    }
+}
+```
+
 | Key | Default | Meaning |
 |---|---|---|
 | `width` | `22` | Panel width in columns |
 | `side` | `right` | `left` or `right` |
 | `show_exited` | `true` | List resurrectable sessions |
 | `border` | `false` | Draw a frame around the panel (it takes two of the `width` columns) |
-| `keep_open` | `false` | Keep the panel open after jumping to a session or agent; it opens in the session you land in if its panel is running there |
+| `keep_open` | `false` | Keep the panel open after jumping to a session or agent |
 | `keep_focus` | `false` | With `keep_open`: keep focus on the panel instead of your panes |
 | `title` | `sessions` | Title in the frame; `""` leaves only a small gap (Zellij always draws one) |
+
+What happens after `Enter` (or a click) jumps:
+
+| `keep_open` | `keep_focus` | The panel… |
+|---|---|---|
+| `false` | any | closes before the jump |
+| `true` | `false` | stays open; focus goes to the agent's pane, or to the pane you used last |
+| `true` | `true` | stays open and keeps focus, so you can keep moving through the list |
+
+When you jump to another session, the panel opens there only if it is already running in
+that session. Otherwise it stays closed until you press the toggle key.
 
 ## Development
 
