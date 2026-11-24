@@ -101,6 +101,7 @@ Sessions with an agent that needs you are expanded automatically.
 | `width` | `22` | Panel width in columns |
 | `side` | `right` | `left` or `right` |
 | `show_exited` | `true` | List resurrectable sessions |
+| `border` | `false` | Draw a frame around the panel (it takes two of the `width` columns) |
 
 ## Development
 

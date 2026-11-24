@@ -11,6 +11,8 @@ pub struct Config {
     pub width: usize,
     pub side: Side,
     pub show_exited: bool,
+    /// Draw Zellij's pane frame around the panel (it takes two of the `width` columns).
+    pub border: bool,
 }
 
 impl Default for Config {
@@ -19,6 +21,7 @@ impl Default for Config {
             width: 22,
             side: Side::Right,
             show_exited: true,
+            border: false,
         }
     }
 }
@@ -48,7 +51,9 @@ impl Config {
             },
             ("show_exited", "true") => self.show_exited = true,
             ("show_exited", "false") => self.show_exited = false,
-            ("side" | "show_exited", _) => return false,
+            ("border", "true") => self.border = true,
+            ("border", "false") => self.border = false,
+            ("side" | "show_exited" | "border", _) => return false,
             _ => {}
         }
         true
@@ -72,6 +77,7 @@ mod tests {
         assert_eq!(c.width, 22);
         assert_eq!(c.side, Side::Right);
         assert!(c.show_exited);
+        assert!(!c.border);
     }
 
     #[test]
@@ -80,7 +86,9 @@ mod tests {
             ("width", "30"),
             ("side", "left"),
             ("show_exited", "false"),
+            ("border", "true"),
         ]));
+        assert!(c.border);
         assert_eq!(c.width, 30);
         assert_eq!(c.side, Side::Left);
         assert!(!c.show_exited);
@@ -93,6 +101,7 @@ mod tests {
             ("width", "abc"),
             ("side", "up"),
             ("show_exited", "maybe"),
+            ("border", "thick"),
         ]));
         assert_eq!(c, d);
         let c = Config::from_map(&map(&[("width", "0")]));

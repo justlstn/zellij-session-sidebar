@@ -163,7 +163,7 @@ impl State {
             Some(self.config.width.to_string()),
             Some("100%".into()),
             Some(true),
-            Some(true),
+            Some(!self.config.border),
         );
         if let Some(coords) = coords {
             let own = PaneId::Plugin(self.own_id());
