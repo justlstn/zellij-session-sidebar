@@ -381,6 +381,8 @@ impl ZellijPlugin for State {
         match event {
             Event::PermissionRequestResult(PermissionStatus::Granted) => {
                 self.permissions_granted = true;
+                let own = self.own_id();
+                rename_plugin_pane(own, frame_title(&self.config.title));
                 self.refresh_session_list();
                 self.rebuild();
                 if std::mem::take(&mut self.pending_toggle) {
@@ -474,6 +476,16 @@ fn own_focus(own_focused: Option<bool>, has_active_tab: bool) -> Option<bool> {
     has_active_tab.then_some(own_focused.unwrap_or(false))
 }
 
+/// The pane name to set for `title`. Zellij shows its own "(cwd) - plugin location" for an
+/// empty name, so an empty title becomes a single space: the shortest blank it will draw.
+fn frame_title(title: &str) -> &str {
+    if title.trim().is_empty() {
+        " "
+    } else {
+        title
+    }
+}
+
 /// Whether two attention updates list different sessions.
 fn sessions_changed(before: &[GlobalSessionAttention], after: &[GlobalSessionAttention]) -> bool {
     !before
@@ -535,6 +547,14 @@ fn toggle_action(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_title_is_the_closest_to_none_zellij_allows() {
+        // An empty pane name makes Zellij fall back to "(cwd) - plugin location".
+        assert_eq!(frame_title(""), " ");
+        assert_eq!(frame_title("  "), " ");
+        assert_eq!(frame_title("sessions"), "sessions");
+    }
 
     #[test]
     fn says_so_when_attention_is_off() {

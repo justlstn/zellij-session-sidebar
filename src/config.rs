@@ -13,6 +13,8 @@ pub struct Config {
     pub show_exited: bool,
     /// Draw Zellij's pane frame around the panel (it takes two of the `width` columns).
     pub border: bool,
+    /// Shown in the frame when `border` is on.
+    pub title: String,
 }
 
 impl Default for Config {
@@ -22,6 +24,7 @@ impl Default for Config {
             side: Side::Right,
             show_exited: true,
             border: false,
+            title: "sessions".to_string(),
         }
     }
 }
@@ -51,6 +54,7 @@ impl Config {
             },
             ("show_exited", "true") => self.show_exited = true,
             ("show_exited", "false") => self.show_exited = false,
+            ("title", title) => self.title = title.to_string(),
             ("border", "true") => self.border = true,
             ("border", "false") => self.border = false,
             ("side" | "show_exited" | "border", _) => return false,
@@ -78,6 +82,16 @@ mod tests {
         assert_eq!(c.side, Side::Right);
         assert!(c.show_exited);
         assert!(!c.border);
+        assert_eq!(c.title, "sessions");
+    }
+
+    #[test]
+    fn title_can_be_renamed_or_emptied() {
+        assert_eq!(
+            Config::from_map(&map(&[("title", "Agents")])).title,
+            "Agents"
+        );
+        assert_eq!(Config::from_map(&map(&[("title", "")])).title, "");
     }
 
     #[test]

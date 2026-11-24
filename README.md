@@ -102,6 +102,7 @@ Sessions with an agent that needs you are expanded automatically.
 | `side` | `right` | `left` or `right` |
 | `show_exited` | `true` | List resurrectable sessions |
 | `border` | `false` | Draw a frame around the panel (it takes two of the `width` columns) |
+| `title` | `sessions` | Title in the frame; `""` leaves only a small gap (Zellij always draws one) |
 
 ## Development
 
