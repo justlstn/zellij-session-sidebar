@@ -404,8 +404,12 @@ impl ZellijPlugin for State {
                 true
             }
             Event::GlobalAttentionUpdate(global) => {
+                // Most updates are an agent changing state; the session list only changes when
+                // a session starts or ends.
+                if sessions_changed(&self.attention, &global.sessions) {
+                    self.refresh_session_list();
+                }
                 self.attention = global.sessions;
-                self.refresh_session_list();
                 self.rebuild();
                 true
             }
@@ -463,6 +467,14 @@ fn own_focus(own_focused: Option<bool>, has_active_tab: bool) -> Option<bool> {
     has_active_tab.then_some(own_focused.unwrap_or(false))
 }
 
+/// Whether two attention updates list different sessions.
+fn sessions_changed(before: &[GlobalSessionAttention], after: &[GlobalSessionAttention]) -> bool {
+    !before
+        .iter()
+        .map(|s| &s.name)
+        .eq(after.iter().map(|s| &s.name))
+}
+
 /// The first line to draw so the selected line (and its detail line, when it has one) is on
 /// screen.
 fn scroll_to_show(
@@ -498,6 +510,33 @@ fn move_target(own_tab: Option<usize>, active_tab: Option<usize>) -> Option<usiz
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn attention_of(names: &[&str]) -> Vec<GlobalSessionAttention> {
+        names
+            .iter()
+            .map(|name| GlobalSessionAttention {
+                name: name.to_string(),
+                ..Default::default()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn session_list_is_refetched_only_when_sessions_change() {
+        let before = attention_of(&["blog", "tools"]);
+        let mut busier = attention_of(&["blog", "tools"]);
+        busier[0].attention.status = AttentionStatus::Working;
+        assert!(
+            !sessions_changed(&before, &busier),
+            "only an agent's state changed"
+        );
+        assert!(sessions_changed(&before, &attention_of(&["blog"])));
+        assert!(sessions_changed(
+            &before,
+            &attention_of(&["blog", "new", "tools"])
+        ));
+        assert!(sessions_changed(&before, &attention_of(&["blog", "other"])));
+    }
 
     #[test]
     fn scroll_follows_the_selection() {
