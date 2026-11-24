@@ -77,7 +77,8 @@ keybinds {
 ```
 
 The panel floats over your panes at the right edge, full height. The toggle key opens and
-focuses it, or closes it when it is focused; it also closes after you jump or press `Esc`.
+focuses it, or closes it when it is focused. It closes after you jump (unless `keep_open`) or
+press `Esc`.
 
 Why no always-visible sidebar? Zellij has no pane type for one: a pane in your layout can be
 closed, split and focused like any other, and cannot be put back where the layout had it.
@@ -102,6 +103,8 @@ Sessions with an agent that needs you are expanded automatically.
 | `side` | `right` | `left` or `right` |
 | `show_exited` | `true` | List resurrectable sessions |
 | `border` | `false` | Draw a frame around the panel (it takes two of the `width` columns) |
+| `keep_open` | `false` | Keep the panel open after jumping to a session or agent; it opens in the session you land in if its panel is running there |
+| `keep_focus` | `false` | With `keep_open`: keep focus on the panel instead of your panes |
 | `title` | `sessions` | Title in the frame; `""` leaves only a small gap (Zellij always draws one) |
 
 ## Development

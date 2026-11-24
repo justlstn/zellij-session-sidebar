@@ -12,6 +12,45 @@ pub const STATE_PATH: &str = "/tmp/zellij-session-sidebar.json";
 #[serde(default)]
 pub struct SharedState {
     pub expanded: BTreeSet<String>,
+    /// Left by a panel just before it switched session, for the panel of the session it went to.
+    pub handoff: Option<Handoff>,
+}
+
+/// What the panel of `session` should do when you arrive there: open (focused or not) or close.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Handoff {
+    pub session: String,
+    pub open: bool,
+    pub focus: bool,
+    /// The agent pane jumped to, which gets focus when the panel does not.
+    pub pane: Option<u32>,
+    pub at_ms: u64,
+}
+
+/// A handoff older than this was left by a switch that never arrived; ignore it.
+pub const HANDOFF_FRESH_MS: u64 = 10_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arrival {
+    Show { focus: bool, pane: Option<u32> },
+    Hide,
+}
+
+/// What the panel of `session` should do now with `handoff`, if it is fresh and meant for it.
+/// A stamp slightly ahead of `now_ms` (another session's clock) counts as fresh.
+pub fn arrival(handoff: Option<&Handoff>, session: &str, now_ms: u64) -> Option<Arrival> {
+    let handoff = handoff?;
+    if handoff.session != session || now_ms.saturating_sub(handoff.at_ms) > HANDOFF_FRESH_MS {
+        return None;
+    }
+    Some(if handoff.open {
+        Arrival::Show {
+            focus: handoff.focus,
+            pane: handoff.pane,
+        }
+    } else {
+        Arrival::Hide
+    })
 }
 
 pub fn load(path: &Path) -> SharedState {
@@ -59,6 +98,79 @@ mod tests {
         assert!(!temp_file(&path, "w").exists());
     }
 
+    fn handoff(session: &str, open: bool, focus: bool, at_ms: u64) -> Handoff {
+        Handoff {
+            session: session.into(),
+            open,
+            focus,
+            pane: None,
+            at_ms,
+        }
+    }
+
+    #[test]
+    fn handoff_roundtrips() {
+        let path = temp_path("handoff");
+        let state = SharedState {
+            handoff: Some(handoff("b", true, false, 5)),
+            ..SharedState::default()
+        };
+        save(&path, &state, "t").unwrap();
+        assert_eq!(load(&path), state);
+    }
+
+    #[test]
+    fn arrival_applies_a_fresh_handoff_for_this_session() {
+        let at = |open, focus| handoff("b", open, focus, 1_000);
+        assert_eq!(
+            arrival(Some(&at(true, true)), "b", 5_000),
+            Some(Arrival::Show {
+                focus: true,
+                pane: None
+            })
+        );
+        assert_eq!(
+            arrival(Some(&at(true, false)), "b", 5_000),
+            Some(Arrival::Show {
+                focus: false,
+                pane: None
+            })
+        );
+        let to_agent = Handoff {
+            pane: Some(7),
+            ..at(true, false)
+        };
+        assert_eq!(
+            arrival(Some(&to_agent), "b", 5_000),
+            Some(Arrival::Show {
+                focus: false,
+                pane: Some(7)
+            })
+        );
+        assert_eq!(
+            arrival(Some(&at(false, false)), "b", 5_000),
+            Some(Arrival::Hide)
+        );
+    }
+
+    #[test]
+    fn arrival_ignores_other_sessions_stale_and_missing() {
+        let h = handoff("b", true, false, 1_000);
+        assert_eq!(arrival(Some(&h), "a", 5_000), None, "for another session");
+        assert_eq!(arrival(Some(&h), "b", 1_000 + 10_001), None, "stale");
+        assert!(
+            arrival(Some(&h), "b", 1_000 + 10_000).is_some(),
+            "just fresh"
+        );
+        assert_eq!(arrival(None, "b", 5_000), None);
+    }
+
+    #[test]
+    fn arrival_tolerates_a_clock_slightly_ahead() {
+        let h = handoff("b", true, false, 5_000);
+        assert!(arrival(Some(&h), "b", 4_000).is_some());
+    }
+
     #[test]
     fn roundtrip() {
         let path = temp_path("roundtrip");
@@ -86,6 +198,8 @@ mod tests {
     fn file_from_an_older_version_still_loads() {
         let path = temp_path("older");
         std::fs::write(&path, r#"{"open":false,"expanded":["a"]}"#).unwrap();
-        assert!(load(&path).expanded.contains("a"));
+        let state = load(&path);
+        assert!(state.expanded.contains("a"));
+        assert_eq!(state.handoff, None);
     }
 }

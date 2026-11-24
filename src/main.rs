@@ -14,7 +14,7 @@ use zellij_tile::prelude::*;
 use config::{Config, Side};
 use model::{build_sessions, LiveSession, PaneState, SessionView};
 use rows::{build_rows, find_selection, move_selection, row_key, Row, RowKey};
-use shared::{SharedState, STATE_PATH};
+use shared::{Arrival, Handoff, SharedState, STATE_PATH};
 
 #[derive(Default)]
 struct State {
@@ -37,6 +37,8 @@ struct State {
     /// Positions of the tab holding our pane and of the active tab.
     own_tab: Option<usize>,
     active_tab: Option<usize>,
+    /// The tiled pane last focused in the active tab, to hand focus back to (`keep_open`).
+    last_tiled: Option<u32>,
     viewport_columns: usize,
     /// A toggle that arrived before permissions were granted (eg. the message that launched us).
     pending_toggle: bool,
@@ -140,6 +142,14 @@ impl State {
             self.viewport_columns = tab.viewport_columns;
             self.active_tab = Some(tab.position);
             self.own_tab = own.map(|(tab, _)| tab);
+            let focused_tiled = current.panes.panes.get(&tab.position).and_then(|panes| {
+                panes
+                    .iter()
+                    .find(|p| p.is_focused && !p.is_plugin && !p.is_floating && !p.is_suppressed)
+            });
+            if let Some(pane) = focused_tiled {
+                self.last_tiled = Some(pane.id);
+            }
         }
         if let Some(focused) = own_focus(own.map(|(_, f)| f), active_tab.is_some()) {
             self.own_focused = focused;
@@ -181,19 +191,86 @@ impl State {
     fn toggle(&mut self) {
         match toggle_action(self.own_focused, self.own_tab, self.active_tab) {
             ToggleAction::Hide => self.release(),
-            ToggleAction::Show { move_to } => {
-                let own = PaneId::Plugin(self.own_id());
-                if let Some(tab) = move_to {
-                    // Bring the hidden panel over instead of switching to the tab it was left in.
-                    show_pane_with_id(own, true, false);
-                    break_panes_to_tab_with_index(&[own], tab, false);
-                    self.own_tab = Some(tab);
+            ToggleAction::Show { move_to } => self.show(move_to, true),
+        }
+    }
+
+    /// Show the panel, first moving it to tab `move_to` when given, with or without focus.
+    fn show(&mut self, move_to: Option<usize>, focus: bool) {
+        let own = PaneId::Plugin(self.own_id());
+        if let Some(tab) = move_to {
+            // Bring the hidden panel over instead of switching to the tab it was left in.
+            show_pane_with_id(own, true, false);
+            break_panes_to_tab_with_index(&[own], tab, false);
+            self.own_tab = Some(tab);
+        }
+        if focus {
+            show_self(true);
+        } else {
+            show_pane_with_id(own, true, false);
+        }
+        self.positioned = false; // showing restores the default floating geometry
+        self.position_floating();
+        if focus {
+            self.focus_self();
+        }
+    }
+
+    /// Move focus from the panel to the tiled pane last used in the active tab, or the first one.
+    fn focus_panes(&mut self) {
+        let tiled: Vec<u32> = self
+            .current
+            .as_ref()
+            .zip(self.active_tab)
+            .and_then(|(current, tab)| current.panes.panes.get(&tab))
+            .map(|panes| {
+                panes
+                    .iter()
+                    .filter(|p| !p.is_plugin && !p.is_floating && !p.is_suppressed)
+                    .map(|p| p.id)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(id) = pane_to_focus(self.last_tiled, &tiled) {
+            focus_terminal_pane(id, false, false);
+            self.own_focused = false;
+        }
+    }
+
+    /// Apply a handoff left for this session by the panel you jumped from.
+    fn arrive(&mut self) {
+        // Only an update with an active tab has a client here; the last known tab may be from
+        // an earlier visit.
+        let Some(name) = self
+            .current
+            .as_ref()
+            .filter(|c| c.tabs.iter().any(|t| t.active))
+            .map(|c| c.name.clone())
+        else {
+            return;
+        };
+        let Some(arrival) = shared::arrival(self.shared.handoff.as_ref(), &name, now_ms()) else {
+            return;
+        };
+        self.shared.handoff = None;
+        self.save_shared();
+        match arrival {
+            Arrival::Show { focus, pane } => {
+                let move_to = match toggle_action(false, self.own_tab, self.active_tab) {
+                    ToggleAction::Show { move_to } => move_to,
+                    ToggleAction::Hide => None,
+                };
+                self.show(move_to, focus);
+                if !focus {
+                    // The panel may have been left focused here; give focus to the panes.
+                    match pane {
+                        Some(id) => focus_terminal_pane(id, false, false),
+                        None => self.focus_panes(),
+                    }
+                    self.own_focused = false;
                 }
-                show_self(true);
-                self.positioned = false; // show_self restores the default floating geometry
-                self.position_floating();
-                self.focus_self();
             }
+            Arrival::Hide => self.release(),
         }
     }
 
@@ -207,20 +284,55 @@ impl State {
         let Some(row) = self.rows.get(index).copied() else {
             return;
         };
-        match row {
-            Row::Session { session } => {
-                let view = &self.views[session];
-                if !view.is_current {
-                    switch_session(Some(&view.name));
+        let after = panel_after_jump(self.config.keep_open, self.config.keep_focus);
+        let (session, pane) = match row {
+            Row::Session { session } => (session, None),
+            Row::Entry { session, entry } => (
+                session,
+                Some(PaneId::Terminal(self.views[session].entries[entry].pane_id)),
+            ),
+        };
+        let view = &self.views[session];
+        let name = view.name.clone();
+        if !view.is_current {
+            // Decided here, carried out by the panel of the session we land in (if it runs).
+            self.shared = shared::load(Path::new(STATE_PATH));
+            self.shared.handoff = Some(Handoff {
+                session: name.clone(),
+                open: after != PanelAfterJump::Hide,
+                focus: after == PanelAfterJump::KeepFocus,
+                pane: match pane {
+                    Some(PaneId::Terminal(id)) => Some(id),
+                    _ => None,
+                },
+                at_ms: now_ms(),
+            });
+            self.save_shared();
+            // Hide before leaving: once switched, this session's panel is no longer ours to hide.
+            if after == PanelAfterJump::Hide {
+                self.release();
+            }
+            match pane {
+                Some(pane) => focus_session_pane(&name, pane),
+                None => switch_session(Some(&name)),
+            }
+            return;
+        }
+        match (pane, after) {
+            (None, PanelAfterJump::Hide) => self.release(),
+            (None, PanelAfterJump::FocusPanes) => self.focus_panes(),
+            (None, PanelAfterJump::KeepFocus) => {}
+            (Some(pane), after) => {
+                if after == PanelAfterJump::Hide {
+                    self.release();
+                }
+                focus_session_pane(&name, pane);
+                match after {
+                    PanelAfterJump::KeepFocus => self.focus_self(),
+                    _ => self.own_focused = false,
                 }
             }
-            Row::Entry { session, entry } => {
-                let view = &self.views[session];
-                let pane = PaneId::Terminal(view.entries[entry].pane_id);
-                focus_session_pane(&view.name, pane);
-            }
         }
-        self.release();
     }
 
     fn toggle_expanded(&mut self) {
@@ -408,6 +520,7 @@ impl ZellijPlugin for State {
                 self.shared = shared::load(Path::new(STATE_PATH));
                 self.track_own_pane();
                 self.position_floating();
+                self.arrive();
                 self.rebuild();
                 true
             }
@@ -518,6 +631,30 @@ fn scroll_to_show(
     scroll
 }
 
+/// The tiled pane to hand focus to: the one last used if it is still there, else the first.
+fn pane_to_focus(last: Option<u32>, tiled: &[u32]) -> Option<u32> {
+    last.filter(|id| tiled.contains(id))
+        .or_else(|| tiled.first().copied())
+}
+
+/// What happens to the panel after `Enter` (or a click) jumps to a session or agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PanelAfterJump {
+    Hide,
+    /// Stay open, focus on the session's panes.
+    FocusPanes,
+    /// Stay open and focused.
+    KeepFocus,
+}
+
+fn panel_after_jump(keep_open: bool, keep_focus: bool) -> PanelAfterJump {
+    match (keep_open, keep_focus) {
+        (false, _) => PanelAfterJump::Hide,
+        (true, false) => PanelAfterJump::FocusPanes,
+        (true, true) => PanelAfterJump::KeepFocus,
+    }
+}
+
 /// What the toggle key does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ToggleAction {
@@ -547,6 +684,31 @@ fn toggle_action(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn focus_goes_to_the_last_used_tiled_pane_else_the_first() {
+        assert_eq!(pane_to_focus(Some(3), &[1, 3]), Some(3));
+        assert_eq!(
+            pane_to_focus(Some(9), &[1, 3]),
+            Some(1),
+            "last one was closed"
+        );
+        assert_eq!(pane_to_focus(None, &[1, 3]), Some(1));
+        assert_eq!(pane_to_focus(None, &[]), None);
+    }
+
+    #[test]
+    fn panel_after_jump_from_options() {
+        // (keep_open, keep_focus)
+        assert_eq!(panel_after_jump(false, false), PanelAfterJump::Hide);
+        assert_eq!(
+            panel_after_jump(false, true),
+            PanelAfterJump::Hide,
+            "needs keep_open"
+        );
+        assert_eq!(panel_after_jump(true, false), PanelAfterJump::FocusPanes);
+        assert_eq!(panel_after_jump(true, true), PanelAfterJump::KeepFocus);
+    }
 
     #[test]
     fn empty_title_is_the_closest_to_none_zellij_allows() {

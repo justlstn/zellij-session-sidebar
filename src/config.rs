@@ -15,6 +15,10 @@ pub struct Config {
     pub border: bool,
     /// Shown in the frame when `border` is on.
     pub title: String,
+    /// Keep the panel open after `Enter` jumps to a session or agent.
+    pub keep_open: bool,
+    /// With `keep_open`, keep focus on the panel instead of the session's panes.
+    pub keep_focus: bool,
 }
 
 impl Default for Config {
@@ -25,6 +29,8 @@ impl Default for Config {
             show_exited: true,
             border: false,
             title: "sessions".to_string(),
+            keep_open: false,
+            keep_focus: false,
         }
     }
 }
@@ -57,7 +63,11 @@ impl Config {
             ("title", title) => self.title = title.to_string(),
             ("border", "true") => self.border = true,
             ("border", "false") => self.border = false,
-            ("side" | "show_exited" | "border", _) => return false,
+            ("keep_open", "true") => self.keep_open = true,
+            ("keep_open", "false") => self.keep_open = false,
+            ("keep_focus", "true") => self.keep_focus = true,
+            ("keep_focus", "false") => self.keep_focus = false,
+            ("side" | "show_exited" | "border" | "keep_open" | "keep_focus", _) => return false,
             _ => {}
         }
         true
@@ -83,6 +93,8 @@ mod tests {
         assert!(c.show_exited);
         assert!(!c.border);
         assert_eq!(c.title, "sessions");
+        assert!(!c.keep_open);
+        assert!(!c.keep_focus);
     }
 
     #[test]
@@ -101,7 +113,11 @@ mod tests {
             ("side", "left"),
             ("show_exited", "false"),
             ("border", "true"),
+            ("keep_open", "true"),
+            ("keep_focus", "true"),
         ]));
+        assert!(c.keep_open);
+        assert!(c.keep_focus);
         assert!(c.border);
         assert_eq!(c.width, 30);
         assert_eq!(c.side, Side::Left);
@@ -116,6 +132,8 @@ mod tests {
             ("side", "up"),
             ("show_exited", "maybe"),
             ("border", "thick"),
+            ("keep_open", "yes"),
+            ("keep_focus", "1"),
         ]));
         assert_eq!(c, d);
         let c = Config::from_map(&map(&[("width", "0")]));
