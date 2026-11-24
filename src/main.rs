@@ -310,7 +310,7 @@ impl State {
         lines
     }
 
-    fn style(&self, text: &str, kind: &LineKind, selected: bool) -> Text {
+    fn style(&self, text: &str, kind: &LineKind, selected: bool, width: usize) -> Text {
         let len = text.chars().count();
         let mut styled = Text::from(text);
         match *kind {
@@ -323,9 +323,9 @@ impl State {
                     let start = len - badge.chars().count();
                     styled = color_state(styled, view.badge, start..len);
                 }
-                if view.is_current && len > 3 {
-                    let name_end = (3 + view.name.chars().count()).min(len);
-                    styled = styled.color_range(2, 3..name_end);
+                let name = render::session_name_range(view, width);
+                if view.is_current && !name.is_empty() {
+                    styled = styled.color_range(2, name);
                 }
             }
             LineKind::Entry(session, entry) => {
@@ -454,7 +454,13 @@ impl ZellijPlugin for State {
         self.line_to_row.clear();
         for (y, (text, row, kind)) in lines.iter().skip(self.scroll).take(rows).enumerate() {
             let selected = *row == Some(self.selected) && self.own_focused;
-            print_text_with_coordinates(self.style(text, kind, selected), 0, y, Some(cols), None);
+            print_text_with_coordinates(
+                self.style(text, kind, selected, cols),
+                0,
+                y,
+                Some(cols),
+                None,
+            );
             self.line_to_row.push(*row);
         }
     }

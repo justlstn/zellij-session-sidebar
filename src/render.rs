@@ -1,5 +1,7 @@
 //! Turn session views and pane entries into fixed-width text lines.
 
+use std::ops::Range;
+
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::model::{PaneEntry, PaneState, SessionView};
@@ -64,9 +66,14 @@ pub fn badge_text(view: &SessionView) -> String {
 /// `prefix` + `text` (truncated) + padding + `right`, exactly `width` columns.
 /// `right` is dropped when it would leave no room for at least one column of `text`.
 fn compose(prefix: &str, text: &str, right: &str, width: usize) -> String {
+    compose_parts(prefix, text, right, width).0
+}
+
+/// [`compose`], plus where the shown `text` sits in the line, in characters.
+fn compose_parts(prefix: &str, text: &str, right: &str, width: usize) -> (String, Range<usize>) {
     let prefix_len = columns(prefix);
     if width <= prefix_len {
-        return truncate(prefix, width).replace('…', " ");
+        return (truncate(prefix, width).replace('…', " "), 0..0);
     }
     let right_len = columns(right);
     let show_right = right_len > 0 && prefix_len + 2 + right_len <= width;
@@ -80,7 +87,8 @@ fn compose(prefix: &str, text: &str, right: &str, width: usize) -> String {
     if show_right {
         line.push_str(right);
     }
-    line
+    let start = prefix.chars().count();
+    (line, start..start + text.chars().count())
 }
 
 fn marker(selected: bool) -> char {
@@ -91,10 +99,19 @@ fn marker(selected: bool) -> char {
     }
 }
 
-pub fn session_line(view: &SessionView, selected: bool, width: usize) -> String {
+fn session_parts(view: &SessionView, selected: bool, width: usize) -> (String, Range<usize>) {
     let current = if view.is_current { '●' } else { ' ' };
     let prefix = format!("{}{} ", marker(selected), current);
-    compose(&prefix, &view.name, &badge_text(view), width)
+    compose_parts(&prefix, &view.name, &badge_text(view), width)
+}
+
+pub fn session_line(view: &SessionView, selected: bool, width: usize) -> String {
+    session_parts(view, selected, width).0
+}
+
+/// Where the (possibly shortened) session name sits in its [`session_line`], in characters.
+pub fn session_name_range(view: &SessionView, width: usize) -> Range<usize> {
+    session_parts(view, false, width).1
 }
 
 pub fn entry_line(entry: &PaneEntry, selected: bool, now_ms: u64, width: usize) -> String {
@@ -181,6 +198,17 @@ mod tests {
         assert_eq!(width_of(&line), 16);
         assert!(line.contains('…'), "{line:?}");
         assert!(line.ends_with('✓'), "{line:?}");
+    }
+
+    #[test]
+    fn name_range_covers_only_the_name_shown() {
+        let mut v = view("a-very-long-session-name", PaneState::NeedsYou);
+        v.is_current = true;
+        let line = session_line(&v, false, 12);
+        assert_eq!(line, " ● a-very… !");
+        assert_eq!(session_name_range(&v, 12), 3..10); // "a-very…", not the padding or badge
+        assert_eq!(session_name_range(&view("blog", PaneState::Idle), 22), 3..7);
+        assert!(session_name_range(&v, 2).is_empty());
     }
 
     #[test]
