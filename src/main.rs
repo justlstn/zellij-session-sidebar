@@ -439,18 +439,8 @@ impl ZellijPlugin for State {
             .iter()
             .position(|(_, row, _)| *row == Some(self.selected))
             .unwrap_or(0);
-        if selected_line < self.scroll {
-            self.scroll = selected_line;
-        } else if rows > 0 && selected_line >= self.scroll + rows {
-            self.scroll = selected_line + 1 - rows;
-        }
-        // Keep the detail line under the selected row visible too.
-        if let Some((_, None, _)) = lines.get(selected_line + 1) {
-            if rows > 0 && selected_line + 1 >= self.scroll + rows {
-                self.scroll = selected_line + 2 - rows;
-            }
-        }
-        self.scroll = self.scroll.min(lines.len().saturating_sub(1));
+        let has_detail = matches!(lines.get(selected_line + 1), Some((_, None, _)));
+        self.scroll = scroll_to_show(self.scroll, selected_line, has_detail, rows, lines.len());
         self.line_to_row.clear();
         for (y, (text, row, kind)) in lines.iter().skip(self.scroll).take(rows).enumerate() {
             let selected = *row == Some(self.selected) && self.own_focused;
@@ -473,6 +463,30 @@ fn own_focus(own_focused: Option<bool>, has_active_tab: bool) -> Option<bool> {
     has_active_tab.then_some(own_focused.unwrap_or(false))
 }
 
+/// The first line to draw so the selected line (and its detail line, when it has one) is on
+/// screen.
+fn scroll_to_show(
+    scroll: usize,
+    selected_line: usize,
+    has_detail: bool,
+    rows: usize,
+    total: usize,
+) -> usize {
+    if rows == 0 {
+        return scroll;
+    }
+    // Never past the point where the last page starts, so a shrunk list fills the panel.
+    let mut scroll = scroll.min(total.saturating_sub(rows));
+    // The last line that must be visible; the detail only when there is room for both.
+    let last = selected_line + usize::from(has_detail && rows > 1);
+    if selected_line < scroll {
+        scroll = selected_line;
+    } else if last >= scroll + rows {
+        scroll = last + 1 - rows;
+    }
+    scroll
+}
+
 /// The tab to move the panel to before showing it: the active tab, when the panel is elsewhere.
 fn move_target(own_tab: Option<usize>, active_tab: Option<usize>) -> Option<usize> {
     match (own_tab, active_tab) {
@@ -484,6 +498,34 @@ fn move_target(own_tab: Option<usize>, active_tab: Option<usize>) -> Option<usiz
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scroll_follows_the_selection() {
+        // (scroll, selected line, has detail line, rows, total lines) → new scroll
+        assert_eq!(scroll_to_show(0, 2, false, 5, 10), 0);
+        assert_eq!(scroll_to_show(0, 7, false, 5, 10), 3);
+        assert_eq!(scroll_to_show(5, 2, false, 5, 10), 2);
+        assert_eq!(
+            scroll_to_show(0, 4, true, 5, 10),
+            1,
+            "detail line pulled in"
+        );
+    }
+
+    #[test]
+    fn one_row_keeps_the_selected_row_over_its_detail() {
+        assert_eq!(scroll_to_show(0, 4, true, 1, 10), 4);
+    }
+
+    #[test]
+    fn shrunk_list_fills_the_panel() {
+        assert_eq!(scroll_to_show(3, 1, false, 5, 4), 0, "everything fits");
+        assert_eq!(
+            scroll_to_show(7, 8, false, 5, 9),
+            4,
+            "no blank rows at the bottom"
+        );
+    }
 
     #[test]
     fn panel_in_another_tab_moves_to_the_active_one() {
